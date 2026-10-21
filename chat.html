@@ -17,7 +17,7 @@
         <button id="timerStartBtn" class="icon-button" type="button" title="Iniciar a sessão" aria-label="Iniciar a sessão"><i data-lucide="play" aria-hidden="true"></i></button>
         <span id="timerDisplay" class="timer-display" aria-live="off">--:--</span>
         <button id="timerVisibilityBtn" class="icon-button" type="button" title="Ocultar o tempo" aria-label="Ocultar o tempo"><i data-lucide="eye" aria-hidden="true"></i></button>
-        <button id="timerEndBtn" class="icon-button timer-end" type="button" title="Encerrar a sessão agora" aria-label="Encerrar a sessão agora"><i data-lucide="circle-stop" aria-hidden="true"></i></button>
+        <div id="timerButtonContainer"><button id="timerEndBtn" class="icon-button timer-end" type="button" title="Encerrar a sessão agora" aria-label="Encerrar a sessão agora"><i data-lucide="circle-stop" aria-hidden="true"></i></button></div>
         <div id="timerTooltip" class="timer-tooltip" role="status" hidden>
           <p>O tempo acabou. Você ainda pode enviar <strong>uma última mensagem</strong> para encerrar a consulta.</p>
           <button id="timerTooltipClose" class="timer-tooltip-close" type="button" aria-label="Fechar aviso"><i data-lucide="x" aria-hidden="true"></i></button>
@@ -64,6 +64,21 @@
       </section>
     </div>
   </main>
+
+  <div id="reviewModal" class="modal-backdrop review-modal-backdrop" hidden>
+    <section class="review-modal" role="dialog" aria-modal="true" aria-labelledby="reviewModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 id="reviewModalTitle">Relatório da Sessão</h2>
+        </div>
+        <button id="reviewCloseBtn" class="modal-close" type="button" aria-label="Fechar"><i data-lucide="x" aria-hidden="true"></i></button>
+      </div>
+      <div id="reviewContent" class="review-content" aria-live="polite"></div>
+      <div class="report-actions">
+        <button id="reportDownloadBtn" class="secondary-button" type="button">Baixar Relatório</button>
+      </div>
+    </section>
+  </div>
 
   <div id="endSessionModal" class="modal-backdrop" hidden>
     <section class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="endSessionTitle" aria-describedby="endSessionText">

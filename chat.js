@@ -6,6 +6,7 @@ import { DEFAULT_SESSION_MINUTES } from './settings.js';
 import { buildPatientSystemPrompt, resolvePhase, resolveSessionPressure, RAPPORT_INITIAL, RAPPORT_MAX, RAPPORT_MIN, normalizeRapportDelta, applyRapportDelta, PATIENT_RESPONSE_SCHEMA } from './prompts/chatPrompt.js';
 import { buildGuardrailPrompt, GUARDRAIL_RESPONSE_SCHEMA, GUARDRAIL_NOTICES, OVERRIDABLE_CATEGORIES } from './prompts/guardrailPrompt.js';
 import { DIAGRAM_FIELDS, buildDiagramForm } from './diagram.js';
+import { buildReviewPrompt, REVIEW_RESPONSE_SCHEMA } from './prompts/reviewPrompt.js';
 
 const params = new URLSearchParams(window.location.search);
 const sessionId = params.get('session') || '';
@@ -50,8 +51,13 @@ const timerStartBtn = document.getElementById('timerStartBtn');
 const timerDisplay = document.getElementById('timerDisplay');
 const timerVisibilityBtn = document.getElementById('timerVisibilityBtn');
 const timerTooltip = document.getElementById('timerTooltip');
+const timerButtonContainer = document.getElementById('timerButtonContainer');
 const timerEndBtn = document.getElementById('timerEndBtn');
 const endSessionModal = document.getElementById('endSessionModal');
+const reviewModal = document.getElementById('reviewModal');
+const reviewContent = document.getElementById('reviewContent');
+const reviewCloseBtn = document.getElementById('reviewCloseBtn');
+const reportDownloadBtn = document.getElementById('reportDownloadBtn');
 
 let durationMs = DEFAULT_SESSION_MINUTES * 60000;
 let endsAt = null;
@@ -100,7 +106,32 @@ function renderTimerChrome(){
   const state = timerState();
   timerTooltip.hidden = !(state === 'grace' && !tooltipDismissed);
   timerStartBtn.hidden = state !== 'idle';
-  timerEndBtn.disabled = isExpired();
+
+  // Button state: hide before session, disable during, submit on grace, open report on closed
+  if(state === 'idle'){
+    // Before session: hide stop button
+    timerButtonContainer.innerHTML = '';
+  } else if(state === 'grace'){
+    // Session ended, show submit button
+    timerButtonContainer.innerHTML = '<button id="timerEndBtn" class="icon-button timer-end" type="button" title="Enviar para análise" aria-label="Enviar para análise"><i data-lucide="send" aria-hidden="true"></i></button>';
+    const newBtn = timerButtonContainer.querySelector('#timerEndBtn');
+    newBtn.addEventListener('click', submitSessionForReview);
+    if(window.lucide) window.lucide.createIcons();
+  } else if(state === 'closed' && hasGeneratedReport()){
+    // Report ready, show open button
+    timerButtonContainer.innerHTML = '<button id="timerEndBtn" class="icon-button timer-end" type="button" title="Abrir relatório" aria-label="Abrir relatório"><i data-lucide="file-text" aria-hidden="true"></i></button>';
+    const newBtn = timerButtonContainer.querySelector('#timerEndBtn');
+    newBtn.addEventListener('click', showReviewModal);
+    if(window.lucide) window.lucide.createIcons();
+  } else {
+    // During session or closed without report: show normal stop button
+    timerButtonContainer.innerHTML = '<button id="timerEndBtn" class="icon-button timer-end" type="button" title="Encerrar a sessão agora" aria-label="Encerrar a sessão agora"><i data-lucide="circle-stop" aria-hidden="true"></i></button>';
+    const newBtn = timerButtonContainer.querySelector('#timerEndBtn');
+    newBtn.disabled = isExpired();
+    newBtn.addEventListener('click', openEndSessionModal);
+    if(window.lucide) window.lucide.createIcons();
+  }
+
   timerVisibilityBtn.innerHTML = `<i data-lucide="${hidden ? 'eye-off' : 'eye'}" aria-hidden="true"></i>`;
   timerVisibilityBtn.title = hidden ? 'Mostrar o tempo' : 'Ocultar o tempo';
   timerVisibilityBtn.setAttribute('aria-label', timerVisibilityBtn.title);
@@ -161,13 +192,189 @@ function endSessionNow(){
   renderMessages();
 }
 
+// Review flow functions
+const REVIEW_REPORT_KEY = `reviewReport:${sessionId}`;
+
+function hasGeneratedReport(){
+  try { return !!sessionStorage.getItem(REVIEW_REPORT_KEY); } catch(e){ return false; }
+}
+
+async function submitSessionForReview(){
+  if(!timerState() === 'grace' && timerState() !== 'closed') return;
+
+  // Show loading state
+  timerButtonContainer.innerHTML = '<button class="icon-button" type="button" disabled><i data-lucide="loader-2" class="spinner" aria-hidden="true"></i></button>';
+  if(window.lucide) window.lucide.createIcons();
+
+  try {
+    // Gather data for review
+    const diagramData = loadJSON(DIAGRAM_KEY) || {};
+    const reviewPromptText = buildReviewPrompt(patient, history, diagramData);
+
+    // Call Gemini for review generation
+    const data = await generateContent({
+      contents: [{ parts: [{ text: reviewPromptText }] }],
+      generationConfig: { responseMimeType: 'application/json', responseSchema: REVIEW_RESPONSE_SCHEMA }
+    });
+
+    const reportJson = responseText(data);
+    if(!reportJson) throw new Error('Análise sem resposta.');
+
+    const report = JSON.parse(reportJson);
+
+    // Store report in sessionStorage
+    try { sessionStorage.setItem(REVIEW_REPORT_KEY, JSON.stringify(report)); } catch(e){ /* storage full */ }
+
+    // Display report
+    showReviewModal();
+    renderTimerChrome(); // Update button to "Open Report"
+  } catch(err){
+    console.error('Review generation error:', err);
+    showReviewModal(); // Show modal with error message
+    reviewContent.innerHTML = `<p class="error">Erro ao gerar análise: ${(err && err.message) || 'Tente novamente.'}</p>`;
+    renderTimerChrome();
+  }
+}
+
+function showReviewModal(){
+  const reportJson = (() => { try { return sessionStorage.getItem(REVIEW_REPORT_KEY); } catch(e){ return null; } })();
+  if(!reportJson) {
+    reviewContent.innerHTML = '<p>Nenhuma análise disponível. Por favor, submeta a sessão para análise.</p>';
+  } else {
+    const report = JSON.parse(reportJson);
+    reviewContent.innerHTML = formatReportHtml(report);
+  }
+  reviewModal.hidden = false;
+  document.body.classList.add('modal-open');
+  reviewCloseBtn.focus();
+}
+
+function hideReviewModal(){
+  reviewModal.hidden = true;
+  document.body.classList.remove('modal-open');
+}
+
+function formatReportHtml(report){
+  const html = `
+    <div class="report-section">
+      <h3>Coerência da Formulação (DCC)</h3>
+      <p>${report.coerenciaFormulacao?.avaliacao || ''}</p>
+      ${report.coerenciaFormulacao?.comparacao ? `<p><strong>Comparação:</strong> ${report.coerenciaFormulacao.comparacao}</p>` : ''}
+      ${report.coerenciaFormulacao?.acertos?.length ? `<p><strong>Acertos:</strong> ${report.coerenciaFormulacao.acertos.join(', ')}</p>` : ''}
+      ${report.coerenciaFormulacao?.lacunas?.length ? `<p><strong>Lacunas:</strong> ${report.coerenciaFormulacao.lacunas.join(', ')}</p>` : ''}
+    </div>
+
+    <div class="report-section">
+      <h3>Fidelidade do Modelo ABC</h3>
+      <p>${report.fidelidadeABC?.avaliacao || ''}</p>
+      ${report.fidelidadeABC?.situacoesValidas?.length ? `<p><strong>Situações válidas:</strong> ${report.fidelidadeABC.situacoesValidas.join(', ')}</p>` : ''}
+      ${report.fidelidadeABC?.situacoesQuestionaveis?.length ? `<p><strong>Situações questionáveis:</strong> ${report.fidelidadeABC.situacoesQuestionaveis.join(', ')}</p>` : ''}
+    </div>
+
+    <div class="report-section">
+      <h3>Equilíbrio entre Técnica e Vínculo</h3>
+      ${report.equilibrioTecnicaVinculo?.sokratica ? `<p><strong>Socratismo:</strong> ${report.equilibrioTecnicaVinculo.sokratica}</p>` : ''}
+      ${report.equilibrioTecnicaVinculo?.validacaoEmpatica ? `<p><strong>Validação empática:</strong> ${report.equilibrioTecnicaVinculo.validacaoEmpatica}</p>` : ''}
+      ${report.equilibrioTecnicaVinculo?.resistencia ? `<p><strong>Manejo de resistência:</strong> ${report.equilibrioTecnicaVinculo.resistencia}</p>` : ''}
+      ${report.equilibrioTecnicaVinculo?.exemploPositivo ? `<p><strong>Exemplo positivo:</strong> <em>"${report.equilibrioTecnicaVinculo.exemploPositivo}"</em></p>` : ''}
+    </div>
+
+    <div class="report-section">
+      <h3>Feedback Qualitativo</h3>
+      ${report.feedbackQualitativo?.escutaAssertivaExemplo ? `<p><strong>Escuta assertiva:</strong> <em>"${report.feedbackQualitativo.escutaAssertivaExemplo}"</em></p>` : ''}
+      ${report.feedbackQualitativo?.areasDeImproveAssertivo ? `<p><strong>Áreas de melhora:</strong> ${report.feedbackQualitativo.areasDeImproveAssertivo}</p>` : ''}
+      ${report.feedbackQualitativo?.areasDeImproveExemplo ? `<p><strong>Exemplo de área para melhora:</strong> <em>"${report.feedbackQualitativo.areasDeImproveExemplo}"</em></p>` : ''}
+      ${report.feedbackQualitativo?.reflexao ? `<p>${report.feedbackQualitativo.reflexao}</p>` : ''}
+    </div>
+
+    <div class="report-section">
+      <h3>Gabarito Reflexivo (Resposta esperada)</h3>
+      ${report.gabarito?.crencasCenttraisReais?.length ? `<p><strong>Crenças centrais reais:</strong> ${report.gabarito.crencasCenttraisReais.join(', ')}</p>` : ''}
+      ${report.gabarito?.pressupostosReais?.length ? `<p><strong>Pressupostos reais:</strong> ${report.gabarito.pressupostosReais.join(', ')}</p>` : ''}
+      ${report.gabarito?.estrategiasReais?.length ? `<p><strong>Estratégias reais:</strong> ${report.gabarito.estrategiasReais.join(', ')}</p>` : ''}
+      ${report.gabarito?.padroesCenttrais?.length ? `<p><strong>Padrões centrais:</strong> ${report.gabarito.padroesCenttrais.join(', ')}</p>` : ''}
+    </div>
+
+    <div class="report-section">
+      <h3>Resumo Clínico</h3>
+      <p>${report.resumoClinoco || ''}</p>
+    </div>
+  `;
+  return html;
+}
+
+function downloadReport(){
+  const reportJson = (() => { try { return sessionStorage.getItem(REVIEW_REPORT_KEY); } catch(e){ return null; } })();
+  if(!reportJson) return;
+
+  const report = JSON.parse(reportJson);
+  const text = formatReportText(report);
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `relatorio-sessao-${sessionId}.txt`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function formatReportText(report){
+  const lines = [
+    'RELATÓRIO CLÍNICO DE SUPERVISÃO',
+    '=' .repeat(50),
+    '',
+    'COERÊNCIA DA FORMULAÇÃO (DCC)',
+    report.coerenciaFormulacao?.avaliacao || '',
+    report.coerenciaFormulacao?.comparacao ? `Comparação: ${report.coerenciaFormulacao.comparacao}` : '',
+    report.coerenciaFormulacao?.acertos?.length ? `Acertos: ${report.coerenciaFormulacao.acertos.join(', ')}` : '',
+    report.coerenciaFormulacao?.lacunas?.length ? `Lacunas: ${report.coerenciaFormulacao.lacunas.join(', ')}` : '',
+    '',
+    'FIDELIDADE DO MODELO ABC',
+    report.fidelidadeABC?.avaliacao || '',
+    report.fidelidadeABC?.situacoesValidas?.length ? `Situações válidas: ${report.fidelidadeABC.situacoesValidas.join(', ')}` : '',
+    report.fidelidadeABC?.situacoesQuestionaveis?.length ? `Situações questionáveis: ${report.fidelidadeABC.situacoesQuestionaveis.join(', ')}` : '',
+    '',
+    'EQUILÍBRIO ENTRE TÉCNICA E VÍNCULO',
+    report.equilibrioTecnicaVinculo?.sokratica ? `Socratismo: ${report.equilibrioTecnicaVinculo.sokratica}` : '',
+    report.equilibrioTecnicaVinculo?.validacaoEmpatica ? `Validação empática: ${report.equilibrioTecnicaVinculo.validacaoEmpatica}` : '',
+    report.equilibrioTecnicaVinculo?.resistencia ? `Manejo de resistência: ${report.equilibrioTecnicaVinculo.resistencia}` : '',
+    report.equilibrioTecnicaVinculo?.exemploPositivo ? `Exemplo positivo: "${report.equilibrioTecnicaVinculo.exemploPositivo}"` : '',
+    '',
+    'FEEDBACK QUALITATIVO',
+    report.feedbackQualitativo?.escutaAssertivaExemplo ? `Escuta assertiva: "${report.feedbackQualitativo.escutaAssertivaExemplo}"` : '',
+    report.feedbackQualitativo?.areasDeImproveAssertivo ? `Áreas de melhora: ${report.feedbackQualitativo.areasDeImproveAssertivo}` : '',
+    report.feedbackQualitativo?.areasDeImproveExemplo ? `Exemplo: "${report.feedbackQualitativo.areasDeImproveExemplo}"` : '',
+    report.feedbackQualitativo?.reflexao ? `${report.feedbackQualitativo.reflexao}` : '',
+    '',
+    'GABARITO REFLEXIVO',
+    report.gabarito?.crencasCenttraisReais?.length ? `Crenças centrais reais: ${report.gabarito.crencasCenttraisReais.join(', ')}` : '',
+    report.gabarito?.pressupostosReais?.length ? `Pressupostos reais: ${report.gabarito.pressupostosReais.join(', ')}` : '',
+    report.gabarito?.estrategiasReais?.length ? `Estratégias reais: ${report.gabarito.estrategiasReais.join(', ')}` : '',
+    report.gabarito?.padroesCenttrais?.length ? `Padrões centrais: ${report.gabarito.padroesCenttrais.join(', ')}` : '',
+    '',
+    'RESUMO CLÍNICO',
+    report.resumoClinoco || ''
+  ];
+  return lines.filter(l => l !== '').join('\n');
+}
+
 timerStartBtn.addEventListener('click', startTimer);
-timerEndBtn.addEventListener('click', openEndSessionModal);
+// timerEndBtn listener is now dynamic in renderTimerChrome()
 document.getElementById('endSessionConfirmBtn').addEventListener('click', endSessionNow);
 document.getElementById('endSessionCancelBtn').addEventListener('click', closeEndSessionModal);
 document.getElementById('endSessionCloseBtn').addEventListener('click', closeEndSessionModal);
+reviewCloseBtn.addEventListener('click', hideReviewModal);
+reportDownloadBtn.addEventListener('click', downloadReport);
 endSessionModal.addEventListener('click', (ev)=>{ if(ev.target === endSessionModal) closeEndSessionModal(); });
-window.addEventListener('keydown', (ev)=>{ if(ev.key === 'Escape' && !endSessionModal.hidden) closeEndSessionModal(); });
+reviewModal.addEventListener('click', (ev)=>{ if(ev.target === reviewModal) hideReviewModal(); });
+window.addEventListener('keydown', (ev)=>{
+  if(ev.key === 'Escape'){
+    if(!endSessionModal.hidden) closeEndSessionModal();
+    if(!reviewModal.hidden) hideReviewModal();
+  }
+});
 timerVisibilityBtn.addEventListener('click', ()=>{ setTimerHidden(!isTimerHidden()); renderTimerChrome(); });
 document.getElementById('timerTooltipClose').addEventListener('click', ()=>{ tooltipDismissed = true; renderTimerChrome(); });
 

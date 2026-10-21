@@ -98,6 +98,16 @@ label{display:block;margin:11px 0 0;color:#58676a;font-size:11px;font-weight:750
 .settings-heading{display:flex;align-items:center;gap:10px;min-width:0}
 .settings-back{flex:none;width:28px;height:28px}
 .settings-back svg{width:14px;height:14px}
+.review-modal-backdrop{position:fixed;inset:0;z-index:15;display:grid;place-items:center;padding:16px;background:rgba(20,39,40,.62);backdrop-filter:blur(2px)}.review-modal-backdrop[hidden]{display:none}
+.review-modal{display:flex;flex-direction:column;width:min(1000px,calc(100vw - 32px));max-height:calc(100vh - 32px);border:1px solid #9cafaa;border-radius:2px;background:#f7f5ef;box-shadow:10px 10px 0 rgba(6,25,27,.22);padding:20px}
+.review-content{overflow-y:auto;padding-right:8px;flex:1;min-height:0;font-size:12px;line-height:1.6;color:#536668}
+.report-section{margin:16px 0;padding:12px;border-left:3px solid #1f6869;background:#fbfaf5}
+.report-section h3{margin:0 0 8px;color:#173f43;font-size:13px;font-weight:700}
+.report-section p{margin:6px 0;color:#536668;line-height:1.5}
+.report-section em{color:#1f6869;font-style:italic}
+.report-section strong{color:#173f43;font-weight:600}
+.report-actions{display:flex;gap:12px;margin-top:16px;padding-top:12px;border-top:1px solid #cbd2ca;justify-content:flex-end}
+.error{color:#b45f36;font-weight:500}
 .settings-back[hidden]{display:none}
 .settings-body{min-height:250px}
 .settings-menu{display:flex;flex-direction:column;gap:8px}
