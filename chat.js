@@ -107,12 +107,12 @@ function renderTimerChrome(){
   timerTooltip.hidden = !(state === 'grace' && !tooltipDismissed);
   timerStartBtn.hidden = state !== 'idle';
 
-  // Button state: hide before session, disable during, submit on grace, open report on closed
+  // Button state: hide before session, disable during, submit on grace or closed without report, open report on closed with report
   if(state === 'idle'){
     // Before session: hide stop button
     timerButtonContainer.innerHTML = '';
-  } else if(state === 'grace'){
-    // Session ended, show submit button
+  } else if(state === 'grace' || (state === 'closed' && !hasGeneratedReport())){
+    // Session ended (timer or manual stop), show submit button
     timerButtonContainer.innerHTML = '<button id="timerEndBtn" class="icon-button timer-end" type="button" title="Enviar para análise" aria-label="Enviar para análise"><i data-lucide="send" aria-hidden="true"></i></button>';
     const newBtn = timerButtonContainer.querySelector('#timerEndBtn');
     newBtn.addEventListener('click', submitSessionForReview);
@@ -214,7 +214,7 @@ async function submitSessionForReview(){
     // Call Gemini for review generation
     const data = await generateContent({
       contents: [{ parts: [{ text: reviewPromptText }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: REVIEW_RESPONSE_SCHEMA }
+      generationConfig: { responseMimeType: 'application/json', responseSchema: REVIEW_RESPONSE_SCHEMA, max_output_tokens: 2000 }
     });
 
     const reportJson = responseText(data);
@@ -689,7 +689,7 @@ async function sendMessage(text, { skipGuardrail = false } = {}){
     const data = await generateContent({
       systemInstruction: { parts: [{ text: buildPatientSystemPrompt(patient, resolvePhase(exchange), resolveSessionPressure(remainingRatio, isFinalMessage), rapportBefore, insight_level) }] },
       contents: history.map(message => ({ role: message.role, parts: [{ text: message.text }] })),
-      generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA, maxTokens }
+      generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA, max_output_tokens: maxTokens }
     });
     const responseJson = responseText(data);
     if(!responseJson) throw new Error('O paciente não respondeu. Tente enviar novamente.');
