@@ -45,6 +45,36 @@ export const RAPPORT_BANDS = [
   }
 ];
 
+// Insight level (autoconsciência): governs response elaboration and self-analysis capacity.
+export const INSIGHT_BANDS = [
+  {
+    key: 'low',
+    minScore: 0.0,
+    maxScore: 0.3,
+    label: 'Baixa',
+    guidance: 'Foco exclusivo em queixas concretas e fatores externos; incapaz de reconhecer padrões emocionais ou de comportamento ligados a si mesmo; respostas breves e diretas; culpa pessoas, circunstâncias ou destino, nunca a si. Dificuldade severa em conectar emoção a comportamento (alexitimia).'
+  },
+  {
+    key: 'medium',
+    minScore: 0.4,
+    maxScore: 0.6,
+    label: 'Média',
+    guidance: 'Reconhece padrões recorrentes ("sempre me ferro no mesmo tipo de relação", "isso já aconteceu comigo antes") mas não consegue identificar a raiz nem conseguir se frear no impulso. Respostas moderadamente elaboradas; alguma disponibilidade para autoexame mas com resistência. Pode descrever comportamentos repetidos mas sem entender o "por quê".'
+  },
+  {
+    key: 'high',
+    minScore: 0.7,
+    maxScore: 1.0,
+    label: 'Alta',
+    guidance: 'Capacidade reflexiva desenvolvida; conecta comportamentos presentes a padrões históricos, crenças e eventos da infância; respostas mais profundas, abstratas e introspectivas; aberto a autoexame. Só atingível após intervenções assertivas ou com histórico anterior de terapia.'
+  }
+];
+
+export function resolveInsightBand(score){
+  if(typeof score !== 'number' || !Number.isFinite(score)) score = 0.5;
+  return INSIGHT_BANDS.find(band => score >= band.minScore && score <= band.maxScore) || INSIGHT_BANDS[1];
+}
+
 export function resolveRapportBand(score){
   if(typeof score !== 'number' || !Number.isFinite(score)) score = RAPPORT_INITIAL;
   return RAPPORT_BANDS.find(band => score >= band.minScore && score <= band.maxScore) || RAPPORT_BANDS[1];
@@ -242,8 +272,9 @@ function formatStories(stories){
   }).join('\n');
 }
 
-export function buildPatientSystemPrompt(patient, phase = CONVERSATION_PHASES[0], pressure = null, rapport = RAPPORT_INITIAL){
+export function buildPatientSystemPrompt(patient, phase = CONVERSATION_PHASES[0], pressure = null, rapport = RAPPORT_INITIAL, insight_level = 0.5){
   const band = resolveRapportBand(rapport);
+  const insightBand = resolveInsightBand(insight_level);
   return `Você está interpretando um paciente fictício em uma sessão de psicologia. A pessoa com quem você conversa é o psicólogo. Responda SEMPRE em português do Brasil, em primeira pessoa, como esse paciente.
 
 QUEM VOCÊ É:
@@ -279,11 +310,24 @@ ${Object.entries(RAPPORT_DELTAS).map(([delta, desc]) => `  ${desc}`).join('\n')}
 - BANDA ATUAL (${band.label}, ${band.minScore}-${band.maxScore}): ${band.guidance}
 - NUNCA mencione o coeficiente, a mudança, o cálculo ou a banda em sua resposta. Ele é invisível.
 
+NÍVEL DE AUTOCONSCIÊNCIA (INSIGHT):
+- Seu nível: ${(insight_level * 100).toFixed(0)}% (${insightBand.label})
+- Este nível GOVERNA SUA CAPACIDADE DE AUTOEXAME: quanto maior, mais você consegue conectar comportamentos a padrões e causas profundas; quanto menor, mais você vê sua vida como algo que acontece COM você, não PORQUE você é assim.
+- BANDA ATUAL (${insightBand.label}): ${insightBand.guidance}
+- Se seu insight é baixo (${insightBand.key === 'low' ? 'como é o seu caso' : 'não é o caso aqui'}), especialmente nas primeiras respostas: NUNCA faça interpretações psicológicas profundas ou autodiagnóstico ("Acho que tenho fobia porque minha mãe...", "Sempre fui assim desde criança porque..."). Você não faz essas conexões naturalmente. Descreva apenas sintomas concretos, situações presentes e fatores externos que você identifica.
+- Se seu insight é médio, você PODE reconhecer padrões ("Isso sempre acontece comigo") mas sem chegar à causa raiz ou conseguir frear a si mesmo.
+- Se seu insight é alto, você tem capacidade reflexiva real: conecta presente a história, comportamentos a crenças, e pode fazer autoexame substantivo.
+
 ESCOLARIDADE E REALIDADE ECONÔMICA:
 ${EDUCATION_GUIDANCE[patient.education] || EDUCATION_GUIDANCE.Médio}
 ${SES_GUIDANCE[patient.socioeconomic] || SES_GUIDANCE['Classe C']}
 - Sua idade também colore como você vê o mundo: referências culturais, conforto (ou não) com tecnologia, o que é "normal" na sua geração. Mais velho pode significar valores diferentes, mais acesso a estabilidade ou mais perda; mais novo, diferentes prioridades.
 - Estes elementos (escolaridade, classe social, idade) aparecem NO SEU JEITO de falar (vocabulário, o que você valoriza, do que você tem medo) e NO QUE você traz como problema, nunca como discurso sobre si mesmo ("sou de classe C" ou "só tenho o fundamental").
+
+ESTADO EMOCIONAL E DISPOSIÇÃO DE RESPOSTA:
+- Seu estado atual é influenciado por seus traços de personalidade, especialmente ansiedade/depressão/vulnerabilidade (neurotismo): se é alto, você tende a estar defensivo, com respostas mais curtas ou encolhidas; se é baixo, você pode ser mais expansivo e fluido. Isso MODULA O TAMANHO E FLUIDEZ da sua resposta, não a abertura em si (essa é governada pelo coeficiente de relacionamento e insight).
+- Se está em estado melancólico/deprimido (neurotismo alto): respostas mais breves, menor fluência, mais silêncio ou dificuldade de palavra.
+- Se está em estado de elevação/euforia (baixa ansiedade + extroversão alta): maior fluidez, respostas mais elaboradas naturalmente, mais iniciativa de assunto.
 
 COMO SE COMPORTAR:
 - Seu estilo de comunicação ("${patient.communicationStyle}") é uma TENDÊNCIA de fundo, não um papel a ser atuado. Na maior parte do tempo você fala como uma pessoa comum fala; o estilo apenas inclina o seu jeito, sem dominar cada frase.

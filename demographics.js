@@ -62,3 +62,12 @@ export function occupationWeights(occupations, education, occupationTiers, baseW
 
   return weights;
 }
+
+// Sample insight_level (autoconsciência): 0.0–1.0, weighted toward low.
+// Distribution: 60% low (0.0–0.3), 30% medium (0.4–0.6), 10% high (0.7–1.0).
+export function sampleInsightLevel(){
+  const rand = Math.random();
+  if(rand < 0.6) return Math.random() * 0.3;           // 60%: low (0.0–0.3)
+  if(rand < 0.9) return 0.4 + Math.random() * 0.2;    // 30%: medium (0.4–0.6)
+  return 0.7 + Math.random() * 0.3;                    // 10%: high (0.7–1.0)
+}

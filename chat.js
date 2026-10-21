@@ -472,10 +472,17 @@ async function sendMessage(text, { skipGuardrail = false } = {}){
     // wherever the conversation actually was.
     const exchange = history.filter(message => message.role === 'user').length;
     const rapportBefore = currentRapport();
+
+    // Calculate max_tokens based on insight_level and current Neuroticism (mood).
+    const insight_level = patient.insight_level || 0.5;
+    const neuroticism = patient.personality && patient.personality.N ? patient.personality.N / 10 : 0.5; // 0–1 scale
+    const baseMood = Math.max(0.3, Math.min(1.0, neuroticism)); // clamp to 0.3–1.0
+    const maxTokens = Math.round(200 + (insight_level * 500) + (baseMood * 200));
+
     const data = await generateContent({
-      systemInstruction: { parts: [{ text: buildPatientSystemPrompt(patient, resolvePhase(exchange), resolveSessionPressure(remainingRatio, isFinalMessage), rapportBefore) }] },
+      systemInstruction: { parts: [{ text: buildPatientSystemPrompt(patient, resolvePhase(exchange), resolveSessionPressure(remainingRatio, isFinalMessage), rapportBefore, insight_level) }] },
       contents: history.map(message => ({ role: message.role, parts: [{ text: message.text }] })),
-      generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA }
+      generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA, maxTokens }
     });
     const responseJson = responseText(data);
     if(!responseJson) throw new Error('O paciente não respondeu. Tente enviar novamente.');
