@@ -1,3 +1,5 @@
+import { describeStateForPrompt } from '../symptomNetwork.js';
+
 // Prompts for the patient chat. The psychologist (user) talks to the patient
 // (model); this file holds the persona/system instruction that keeps the
 // patient consistent with its generated traits and stories.
@@ -50,20 +52,20 @@ export const INSIGHT_BANDS = [
   {
     key: 'low',
     minScore: 0.0,
-    maxScore: 0.3,
+    maxScore: 0.35,
     label: 'Baixa',
     guidance: 'Foco exclusivo em queixas concretas e fatores externos; incapaz de reconhecer padrões emocionais ou de comportamento ligados a si mesmo; respostas breves e diretas; culpa pessoas, circunstâncias ou destino, nunca a si. Dificuldade severa em conectar emoção a comportamento (alexitimia).'
   },
   {
     key: 'medium',
-    minScore: 0.4,
-    maxScore: 0.6,
+    minScore: 0.35,
+    maxScore: 0.65,
     label: 'Média',
     guidance: 'Reconhece padrões recorrentes ("sempre me ferro no mesmo tipo de relação", "isso já aconteceu comigo antes") mas não consegue identificar a raiz nem conseguir se frear no impulso. Respostas moderadamente elaboradas; alguma disponibilidade para autoexame mas com resistência. Pode descrever comportamentos repetidos mas sem entender o "por quê".'
   },
   {
     key: 'high',
-    minScore: 0.7,
+    minScore: 0.65,
     maxScore: 1.0,
     label: 'Alta',
     guidance: 'Capacidade reflexiva desenvolvida; conecta comportamentos presentes a padrões históricos, crenças e eventos da infância; respostas mais profundas, abstratas e introspectivas; aberto a autoexame. Só atingível após intervenções assertivas ou com histórico anterior de terapia.'
@@ -72,7 +74,8 @@ export const INSIGHT_BANDS = [
 
 export function resolveInsightBand(score){
   if(typeof score !== 'number' || !Number.isFinite(score)) score = 0.5;
-  return INSIGHT_BANDS.find(band => score >= band.minScore && score <= band.maxScore) || INSIGHT_BANDS[1];
+  // Bands are contiguous: a score belongs to the first band whose maxScore is not below it.
+  return INSIGHT_BANDS.find(band => score < band.maxScore) || INSIGHT_BANDS[INSIGHT_BANDS.length - 1];
 }
 
 export function resolveRapportBand(score){
@@ -95,14 +98,15 @@ export function applyRapportDelta(current, delta){
   return Math.max(RAPPORT_MIN, Math.min(RAPPORT_MAX, next));
 }
 
-// JSON schema for the patient's response. The LLM returns { rapportDelta, reply }.
+// JSON schema for the patient's response. Rapport is scored by the intervention
+// classifier (interventionPrompt.js) before this call, so the patient only
+// answers.
 export const PATIENT_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
-    rapportDelta: { type: 'INTEGER', description: 'Change to rapport: -30, -20, -10, 0, 10, 20, or 30' },
     reply: { type: 'STRING', description: 'The patient\'s response in Portuguese' }
   },
-  required: ['rapportDelta', 'reply']
+  required: ['reply']
 };
 
 const DISCLOSURE_GUIDANCE = {
@@ -272,7 +276,7 @@ function formatStories(stories){
   }).join('\n');
 }
 
-export function buildPatientSystemPrompt(patient, phase = CONVERSATION_PHASES[0], pressure = null, rapport = RAPPORT_INITIAL, insight_level = 0.5){
+export function buildPatientSystemPrompt(patient, phase = CONVERSATION_PHASES[0], pressure = null, rapport = RAPPORT_INITIAL, insight_level = 0.5, symptomActivations = null){
   const band = resolveRapportBand(rapport);
   const insightBand = resolveInsightBand(insight_level);
   return `Você está interpretando um paciente fictício em uma sessão de psicologia. A pessoa com quem você conversa é o psicólogo. Responda SEMPRE em português do Brasil, em primeira pessoa, como esse paciente.
@@ -303,10 +307,7 @@ COEFICIENTE DE RELACIONAMENTO:
 - Escala: 0 (nenhuma confiança) até 100 (confiança total)
 - Este coeficiente GOVERNA O QUANTO VOCÊ SE ABRE: quanto maior, mais você revela; quanto menor, mais você se protege.
 - O psicólogo não sabe o valor, mas você sente o efeito dele na sua disposição de falar.
-- Cada mensagem do psicólogo pode aumentar, diminuir ou manter este coeficiente:
-${Object.entries(RAPPORT_DELTAS).map(([delta, desc]) => `  ${desc}`).join('\n')}
-- VOCÊ RESPONDE DE ACORDO COM A NOVA FAIXA, não com a anterior. Depois de processar se a última mensagem foi validadora (+30 pts), fria (-10 pts) ou neutra (0 pts), você responde usando o NOVO valor.
-- Novo = clamp(atual + delta, 0, 100); o psicólogo não vê nem o valor nem a mudança.
+- O valor acima já leva em conta a última mensagem do psicólogo: responda de acordo com ele.
 - BANDA ATUAL (${band.label}, ${band.minScore}-${band.maxScore}): ${band.guidance}
 - NUNCA mencione o coeficiente, a mudança, o cálculo ou a banda em sua resposta. Ele é invisível.
 
@@ -324,7 +325,10 @@ ${SES_GUIDANCE[patient.socioeconomic] || SES_GUIDANCE['Classe C']}
 - Sua idade também colore como você vê o mundo: referências culturais, conforto (ou não) com tecnologia, o que é "normal" na sua geração. Mais velho pode significar valores diferentes, mais acesso a estabilidade ou mais perda; mais novo, diferentes prioridades.
 - Estes elementos (escolaridade, classe social, idade) aparecem NO SEU JEITO de falar (vocabulário, o que você valoriza, do que você tem medo) e NO QUE você traz como problema, nunca como discurso sobre si mesmo ("sou de classe C" ou "só tenho o fundamental").
 
-ESTADO EMOCIONAL E DISPOSIÇÃO DE RESPOSTA:
+${symptomActivations ? `O QUE VOCÊ ESTÁ SENTINDO AGORA (muda ao longo da conversa):
+${describeStateForPrompt(symptomActivations)}
+
+` : ''}ESTADO EMOCIONAL E DISPOSIÇÃO DE RESPOSTA:
 - Seu estado atual é influenciado por seus traços de personalidade, especialmente ansiedade/depressão/vulnerabilidade (neurotismo): se é alto, você tende a estar defensivo, com respostas mais curtas ou encolhidas; se é baixo, você pode ser mais expansivo e fluido. Isso MODULA O TAMANHO E FLUIDEZ da sua resposta, não a abertura em si (essa é governada pelo coeficiente de relacionamento e insight).
 - Se está em estado melancólico/deprimido (neurotismo alto): respostas mais breves, menor fluência, mais silêncio ou dificuldade de palavra.
 - Se está em estado de elevação/euforia (baixa ansiedade + extroversão alta): maior fluidez, respostas mais elaboradas naturalmente, mais iniciativa de assunto.

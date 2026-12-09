@@ -334,7 +334,12 @@ function openChatTab(ch){
     reasonForFirstVisit: ch.reasonForFirstVisit,
     personalitySummary: personalityDomainSummary(ch.personality),
     personalityDomains: personalityDomainScores(ch.personality),
+    // Raw facet and functionality scores feed the hidden symptom network. They
+    // never reach the anamnese panel.
+    personality: ch.personality,
+    functional: ch.functional,
     functionalSummary: functionalSummary(ch.functional),
+    insight_level: ch.insight_level,
     // Drawn per session, so reopening the same patient gives a different opening.
     openingMode: OPENING_MODES[Math.floor(Math.random() * OPENING_MODES.length)].key,
     durationMinutes: getSessionMinutes(),

@@ -80,6 +80,27 @@ plays the patient, powered by Gemini.
   vocabulary and expressions. It is deliberately kept out of the anamnese, so it
   is something you notice from how they talk rather than read off the chart.
 
+## Hidden symptom network
+
+Each patient carries a hidden network of 15 symptoms (`symptomNetwork.js`),
+based on the network theory of psychopathology (Borsboom, 2017) and the
+dynamics of Cramer et al. (2016). Symptoms push each other through weighted
+causal links; vulnerability comes from the Big Five facets, the functionality
+domains and the family history, and Neuroticism strengthens the links.
+
+- Before each patient reply, a classifier (`prompts/interventionPrompt.js`)
+  labels the psychologist's message (validation, Socratic questioning,
+  premature advice, invalidation...) and scores the rapport change. It runs in
+  parallel with the guardrail, and fails open as a neutral turn.
+- The classified intervention becomes an input on the network. Therapeutic
+  inputs are scaled by rapport and dampened when several symptoms are jointly
+  active (resistance, as in Lee et al., 2025); harmful inputs are not. Part of
+  each input durably shifts the symptom's threshold, so harm and good work both
+  leave a mark.
+- The patient prompt receives the currently active symptoms in lay words. The
+  supervision report shows the start-to-end trajectory as an objective answer key.
+- Tests: `node --test tests/*.test.mjs`.
+
 ## Run locally
 
 Serve the folder with any local static file server, then open `index.html` in a browser. For example:
@@ -103,6 +124,9 @@ The JSON files are loaded by the browser at runtime, so a local HTTP server is r
 - `prompts/storyPrompt.js` - story-generation prompt, taxonomy and response schema
 - `prompts/chatPrompt.js` - patient persona/system prompt for the chat
 - `prompts/guardrailPrompt.js` - guardrail judge prompt, categories and schema
+- `prompts/interventionPrompt.js` - intervention classifier and rapport judge
+- `symptomNetwork.js` - hidden symptom network (pure logic)
+- `tests/symptomNetwork.test.mjs` - property tests for the network
 - `data/personality.json` - Big Five dimensions and facet metadata
 - `data/functionality.json` - functionality variable metadata
 - `data/names.json` - male and female name components that expand to 1,000 unique full names per gender

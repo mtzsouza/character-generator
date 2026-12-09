@@ -7,6 +7,8 @@ import { buildPatientSystemPrompt, resolvePhase, resolveSessionPressure, RAPPORT
 import { buildGuardrailPrompt, GUARDRAIL_RESPONSE_SCHEMA, GUARDRAIL_NOTICES, OVERRIDABLE_CATEGORIES } from './prompts/guardrailPrompt.js';
 import { DIAGRAM_FIELDS, buildDiagramForm } from './diagram.js';
 import { buildReviewPrompt, REVIEW_RESPONSE_SCHEMA } from './prompts/reviewPrompt.js';
+import { buildInterventionPrompt, INTERVENTION_RESPONSE_SCHEMA, NEUTRAL_CLASSIFICATION, sanitizeClassification } from './prompts/interventionPrompt.js';
+import { createNetwork, advance, interventionInputs, snapshot, describeTrajectoryForReview, symptomLabel, SYMPTOM_KEYS } from './symptomNetwork.js';
 
 const params = new URLSearchParams(window.location.search);
 const sessionId = params.get('session') || '';
@@ -200,7 +202,7 @@ function hasGeneratedReport(){
 }
 
 async function submitSessionForReview(){
-  if(!timerState() === 'grace' && timerState() !== 'closed') return;
+  if(timerState() !== 'grace' && timerState() !== 'closed') return;
 
   // Show loading state
   timerButtonContainer.innerHTML = '<button class="icon-button" type="button" disabled><i data-lucide="loader-2" class="spinner" aria-hidden="true"></i></button>';
@@ -209,7 +211,8 @@ async function submitSessionForReview(){
   try {
     // Gather data for review
     const diagramData = loadJSON(DIAGRAM_KEY) || {};
-    const reviewPromptText = buildReviewPrompt(patient, history, diagramData);
+    const trajectory = sessionTrajectory();
+    const reviewPromptText = buildReviewPrompt(patient, history, diagramData, trajectory ? trajectory.text : '');
 
     // Call Gemini for review generation
     const data = await generateContent({
@@ -221,6 +224,7 @@ async function submitSessionForReview(){
     if(!reportJson) throw new Error('Análise sem resposta.');
 
     const report = JSON.parse(reportJson);
+    if(trajectory) report.trajetoria = trajectory.rows;
 
     // Store report in sessionStorage
     try { sessionStorage.setItem(REVIEW_REPORT_KEY, JSON.stringify(report)); } catch(e){ /* storage full */ }
@@ -234,6 +238,34 @@ async function submitSessionForReview(){
     reviewContent.innerHTML = `<p class="error">Erro ao gerar análise: ${(err && err.message) || 'Tente novamente.'}</p>`;
     renderTimerChrome();
   }
+}
+
+// Where the symptom network started and ended, for the supervision report.
+function sessionTrajectory(){
+  if(!symptomModel) return null;
+  const initial = symptomModel.state.activations;
+  const final = (currentSymptomState() || symptomModel.state).activations;
+  const turns = history.filter(m => m.role === 'user').map(m => ({ intervention: m.intervention }));
+  const rows = SYMPTOM_KEYS
+    .map(key => ({ label: symptomLabel(key), start: initial[key], end: final[key] }))
+    .filter(r => r.start >= 0.3 || r.end >= 0.3)
+    .sort((a, b) => b.start - a.start);
+  return { rows, text: describeTrajectoryForReview(initial, final, turns) };
+}
+
+function formatTrajectoryHtml(rows){
+  if(!Array.isArray(rows) || !rows.length) return '';
+  const pct = v => `${Math.round(v * 100)}%`;
+  const items = rows.map(r => {
+    const diff = Math.round((r.end - r.start) * 100);
+    const sign = diff > 0 ? `+${diff}` : `${diff}`;
+    return `<li><strong>${r.label}</strong>: ${pct(r.start)} → ${pct(r.end)} (${sign})</li>`;
+  }).join('');
+  return `<div class="report-section">
+      <h3>Evolução dos sintomas na sessão (gabarito)</h3>
+      <p class="small">Estado interno simulado do paciente, invisível durante a conversa.</p>
+      <ul>${items}</ul>
+    </div>`;
 }
 
 function showReviewModal(){
@@ -295,6 +327,8 @@ function formatReportHtml(report){
       ${report.gabarito?.padroesCenttrais?.length ? `<p><strong>Padrões centrais:</strong> ${report.gabarito.padroesCenttrais.join(', ')}</p>` : ''}
     </div>
 
+    ${formatTrajectoryHtml(report.trajetoria)}
+
     <div class="report-section">
       <h3>Resumo Clínico</h3>
       <p>${report.resumoClinoco || ''}</p>
@@ -354,6 +388,11 @@ function formatReportText(report){
     report.gabarito?.estrategiasReais?.length ? `Estratégias reais: ${report.gabarito.estrategiasReais.join(', ')}` : '',
     report.gabarito?.padroesCenttrais?.length ? `Padrões centrais: ${report.gabarito.padroesCenttrais.join(', ')}` : '',
     '',
+    ...(Array.isArray(report.trajetoria) && report.trajetoria.length ? [
+      'EVOLUÇÃO DOS SINTOMAS NA SESSÃO (GABARITO)',
+      ...report.trajetoria.map(r => `${r.label}: ${Math.round(r.start * 100)}% -> ${Math.round(r.end * 100)}%`),
+      ''
+    ] : []),
     'RESUMO CLÍNICO',
     report.resumoClinoco || ''
   ];
@@ -494,6 +533,17 @@ let history = loadJSON(HISTORY_KEY) || [];
 let pending = false;
 let checking = false;
 
+// Hidden symptom network. Sessions opened before facet scores were handed over
+// have no `personality`, so they simply run without it.
+const symptomModel = patient && patient.personality ? createNetwork(patient) : null;
+
+function currentSymptomState(){
+  for(let i = history.length - 1; i >= 0; i--){
+    if(history[i].role === 'model' && history[i].symptoms) return history[i].symptoms;
+  }
+  return symptomModel ? symptomModel.state : null;
+}
+
 function currentRapport(){
   for(let i = history.length - 1; i >= 0; i--){
     if(history[i].role === 'model' && typeof history[i].rapport === 'number'){
@@ -633,6 +683,22 @@ async function checkGuardrails(text){
   return verdict;
 }
 
+// Fails open: a classification error counts the turn as neutral, since this
+// only drives the simulation and never protects the patient.
+async function classifyIntervention(text){
+  try {
+    const data = await generateContent({
+      contents: [{ parts: [{ text: buildInterventionPrompt(text, history.slice(-GUARDRAIL_CONTEXT_TURNS)) }] }],
+      generationConfig: { responseMimeType: 'application/json', responseSchema: INTERVENTION_RESPONSE_SCHEMA }
+    });
+    const raw = responseText(data);
+    return raw ? sanitizeClassification(JSON.parse(raw)) : NEUTRAL_CLASSIFICATION;
+  } catch(err){
+    console.warn('Classificação da intervenção falhou:', err);
+    return NEUTRAL_CLASSIFICATION;
+  }
+}
+
 async function sendMessage(text, { skipGuardrail = false } = {}){
   const state = timerState();
   if(state !== 'running' && state !== 'grace'){
@@ -647,6 +713,8 @@ async function sendMessage(text, { skipGuardrail = false } = {}){
   hideGuardrailNotice();
 
   // Fail closed: a failed check blocks the message rather than letting it through.
+  // The classifier runs alongside the guardrail so it adds no waiting time.
+  const classificationPromise = classifyIntervention(text);
   if(!skipGuardrail){
     setChecking(true);
     let verdict;
@@ -671,23 +739,30 @@ async function sendMessage(text, { skipGuardrail = false } = {}){
     persistTimer();
     renderTimerChrome();
   }
-  history.push({ role: 'user', text });
-  saveJSON(HISTORY_KEY, history);
   setPending(true);
+  const classification = await classificationPromise;
+  const rapportBefore = currentRapport();
+  const delta = normalizeRapportDelta(classification.rapportDelta);
+  const rapportAfter = applyRapportDelta(rapportBefore, delta);
+  const symptomsBefore = currentSymptomState();
+  const symptomsAfter = symptomModel && symptomsBefore
+    ? advance(symptomModel.network, symptomsBefore, interventionInputs(classification, symptomsBefore.activations, rapportAfter))
+    : null;
+  history.push({ role: 'user', text, intervention: classification.intervention, targets: classification.targets });
+  saveJSON(HISTORY_KEY, history);
   try {
     // The phase is derived from the turn count, so a reloaded session resumes
     // wherever the conversation actually was.
     const exchange = history.filter(message => message.role === 'user').length;
-    const rapportBefore = currentRapport();
 
     // Calculate max_tokens based on insight_level and current Neuroticism (mood).
-    const insight_level = patient.insight_level || 0.5;
-    const neuroticism = patient.personality && patient.personality.N ? patient.personality.N / 10 : 0.5; // 0–1 scale
+    const insight_level = typeof patient.insight_level === 'number' ? patient.insight_level : 0.5;
+    const neuroticism = typeof patient.personalityDomains?.N === 'number' ? patient.personalityDomains.N / 10 : 0.5; // 0–1 scale
     const baseMood = Math.max(0.3, Math.min(1.0, neuroticism)); // clamp to 0.3–1.0
     const maxTokens = Math.round(200 + (insight_level * 500) + (baseMood * 200));
 
     const data = await generateContent({
-      systemInstruction: { parts: [{ text: buildPatientSystemPrompt(patient, resolvePhase(exchange), resolveSessionPressure(remainingRatio, isFinalMessage), rapportBefore, insight_level) }] },
+      systemInstruction: { parts: [{ text: buildPatientSystemPrompt(patient, resolvePhase(exchange), resolveSessionPressure(remainingRatio, isFinalMessage), rapportAfter, insight_level, symptomsAfter && symptomsAfter.activations) }] },
       contents: history.map(message => ({ role: message.role, parts: [{ text: message.text }] })),
       generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA, max_output_tokens: maxTokens }
     });
@@ -701,10 +776,10 @@ async function sendMessage(text, { skipGuardrail = false } = {}){
     }
     const reply = parsed.reply || '';
     if(!reply) throw new Error('O paciente não respondeu. Tente enviar novamente.');
-    const rawDelta = parsed.rapportDelta;
-    const delta = normalizeRapportDelta(rawDelta);
-    const rapportAfter = applyRapportDelta(rapportBefore, delta);
-    history.push({ role: 'model', text: reply, rapport: rapportAfter, rapportDelta: delta });
+    history.push({
+      role: 'model', text: reply, rapport: rapportAfter, rapportDelta: delta,
+      ...(symptomsAfter ? { symptoms: { activations: snapshot(symptomsAfter.activations), shift: symptomsAfter.shift } } : {})
+    });
     saveJSON(HISTORY_KEY, history);
   } catch(err){
     showChatError((err && err.message) || 'Erro ao falar com o paciente.');
