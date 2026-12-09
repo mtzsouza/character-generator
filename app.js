@@ -5,6 +5,7 @@ import { buildStoriesPrompt, STORIES_RESPONSE_SCHEMA } from './prompts/storyProm
 import { OPENING_MODES, RAPPORT_INITIAL } from './prompts/chatPrompt.js';
 import { getSessionMinutes, setSessionMinutes, clampSessionMinutes } from './settings.js';
 import { generateContent, responseText, getGeminiApiKey, setGeminiApiKey } from './gemini.js';
+import { initPatientsView } from './patients.js';
 import { pickAge, pickWeighted as demoPickWeighted, pickEducation, pickSocioeconomic, occupationWeights, sampleInsightLevel } from './demographics.js';
 
 // Trait definitions are loaded from the JSON data files before the app starts.
@@ -311,10 +312,12 @@ async function fetchGeneratedStories(ch){
 // Patient chat handoff ------------------------------------------------------
 // The chat runs in its own tab and must never see the rest of the population,
 // so only this one character's data is written to the session entry it reads.
-function openChatTab(ch){
+// `targetWindow` lets a caller open the tab synchronously on click (so popup
+// blockers allow it) and only point it at the chat once the case is ready.
+function openChatTab(ch, targetWindow = null){
   if(!ch.stories || !ch.stories.length) return;
   // The chat tab has no settings UI, so the key must be configured here first.
-  if(!getGeminiApiKey()){ openSettingsModal('apiKey'); return; }
+  if(!getGeminiApiKey()){ if(targetWindow) targetWindow.close(); openSettingsModal('apiKey'); return; }
   const sessionId = `${ch.id}-${Date.now()}`;
   const patient = {
     id: ch.id,
@@ -349,10 +352,40 @@ function openChatTab(ch){
   try {
     localStorage.setItem(`chatSession:${sessionId}`, JSON.stringify(patient));
   } catch(e){
+    if(targetWindow) targetWindow.close();
     alert('Não foi possível abrir a conversa: armazenamento do navegador indisponível.');
     return;
   }
-  window.open(`chat.html?session=${encodeURIComponent(sessionId)}`, '_blank', 'noopener');
+  const url = `chat.html?session=${encodeURIComponent(sessionId)}`;
+  if(targetWindow){
+    targetWindow.opener = null;
+    targetWindow.location.href = url;
+  } else {
+    window.open(url, '_blank', 'noopener');
+  }
+}
+
+// Waiting room "Atender": prepares the case (stories) when needed, then opens
+// the session. Throws so the card can show what went wrong.
+async function attendPatient(ch){
+  if(!getGeminiApiKey()){ openSettingsModal('apiKey'); return; }
+  const ready = ch.stories && ch.stories.length;
+  const tab = window.open('', '_blank');
+  if(!tab) throw new Error('o navegador bloqueou a nova aba. Permita pop-ups para este site.');
+  if(!ready){
+    try {
+      tab.document.title = 'Preparando paciente';
+      tab.document.body.innerHTML = '<p style="font:16px system-ui,sans-serif;color:#4c5c63;margin:40px">Preparando o paciente para a sessão…</p>';
+    } catch(e){ /* cross-origin blank page: nothing to show */ }
+    try {
+      ch.stories = await fetchGeneratedStories(ch);
+    } catch(err){
+      tab.close();
+      throw err;
+    }
+    savePopulation();
+  }
+  openChatTab(ch, tab);
 }
 
 // Neuroticism facets are scored so that higher = more anxiety, hostility, depression,
@@ -390,15 +423,44 @@ function genCharacter(idNum){
   return {id, name: pickName(gender), gender, ageRange, age, education, socioeconomic, occupation: pickWeighted(occupationPool, occWeights), hobby: pickTrait('hobby'), sexualOrientation: pickTrait('sexualOrientation'), physicalHealth: pickTrait('physicalHealth'), hereditaryPsychopathologyTendencies: pickTrait('hereditaryPsychopathologyTendencies'), communicationStyle: pickTrait('communicationStyle'), communicationRegion: pickTrait('communicationRegion'), reasonForFirstVisit: pickTrait('reasonForFirstVisit'), personality:p, functional:f, personalityAvg:pAvg, functionalAvg:fAvg, insight_level, rapport:RAPPORT_INITIAL};
 }
 
+// Characters that already have stories are kept in place: their case has been
+// prepared (and maybe attended), so regenerating should not throw that away.
 function generatePopulation(n){
+  const previous = state.characters;
   state.characters = [];
-  for(let i=1;i<=n;i++) state.characters.push(genCharacter(i));
+  for(let i=1;i<=n;i++){
+    const kept = previous[i-1];
+    state.characters.push(kept && kept.stories && kept.stories.length ? kept : genCharacter(i));
+  }
   state.generated = true;
   renderAll();
 }
 
+// Population persistence ----------------------------------------------------
+// Kept in localStorage so the waiting room survives a reload, stories included.
+const POPULATION_KEY = 'population:v1';
+let saveHandle = null;
+function savePopulation(){
+  clearTimeout(saveHandle);
+  saveHandle = setTimeout(() => {
+    try {
+      const clean = state.characters.map(({ storiesLoading, storiesError, ...ch }) => ch);
+      localStorage.setItem(POPULATION_KEY, JSON.stringify({ generated: !!state.generated, characters: clean }));
+    } catch(e){ /* storage full or unavailable: the population lives only in memory */ }
+  }, 250);
+}
+function loadPopulation(){
+  try {
+    const saved = JSON.parse(localStorage.getItem(POPULATION_KEY) || 'null');
+    if(saved && Array.isArray(saved.characters) && saved.characters.length) return saved;
+  } catch(e){ /* corrupt entry: start fresh */ }
+  return null;
+}
+
 // SVG helpers
 const scatterSVG = document.getElementById('scatterPlot');
+const generatorView = document.getElementById('view-gerador');
+let patientsView = null; // set once the waiting room is initialised
 // Zoom state applied to points group only
 let pointsGroup = null;
 let pointSize = 4; // visible point radius (configurable)
@@ -460,8 +522,7 @@ function renderScatter2D(svg){
     const c = document.createElementNS('http://www.w3.org/2000/svg','circle');
     c.setAttribute('cx',x); c.setAttribute('cy',y); c.setAttribute('r', pointSize);
     c.dataset.idx = idx;
-    const hue = 200 - (ch.personalityAvg/10)*100;
-    c.setAttribute('fill', `hsl(${hue} 70% 45%)`);
+    // Colour comes from the stylesheet (.points-group .point).
     c.setAttribute('class','point');
     c.style.cursor='pointer';
     c.addEventListener('mousemove', (ev)=>{ showTooltip(ev, ch.id); });
@@ -573,10 +634,15 @@ async function triggerStoryGeneration(ch){
   ch.storiesLoading = false;
   if(generateStoriesBtn) generateStoriesBtn.disabled = false;
   if(currentProfileCharacter === ch) showProfile(ch);
+  renderAll();
 }
 
+// The scatter plot measures its container, so it is only drawn while the
+// generator view is visible; switching to that view redraws it.
 function renderAll(){
-  renderScatter2D(scatterSVG);
+  if(!generatorView.hidden) renderScatter2D(scatterSVG);
+  if(patientsView) patientsView.render();
+  savePopulation();
 }
 
 // CSV Export/Import
@@ -757,7 +823,43 @@ document.getElementById('openChatBtn').addEventListener('click', ()=>{
   openChatTab(currentProfileCharacter);
 });
 
-// initial render with default population
-generatePopulation(parseInt(document.getElementById('popSize').value));
+document.getElementById('regenerateBtn').addEventListener('click', regenerateFromPopulationInput);
+
+// Views ---------------------------------------------------------------------
+// Two views on one page, switched by the URL hash: the waiting room (default)
+// and the generator.
+const patientsSection = document.getElementById('view-pacientes');
+const VIEW_TITLES = { pacientes: 'Simulador clínico: pacientes', gerador: 'Simulador clínico: gerador' };
+function showView(){
+  const name = location.hash === '#gerador' ? 'gerador' : 'pacientes';
+  patientsSection.hidden = name !== 'pacientes';
+  generatorView.hidden = name !== 'gerador';
+  document.querySelectorAll('[data-view-link]').forEach(link => {
+    if(link.dataset.viewLink === name) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  document.title = VIEW_TITLES[name];
+  if(name === 'gerador') renderScatter2D(scatterSVG);
+  else patientsView.render();
+}
+window.addEventListener('hashchange', showView);
+window.addEventListener('resize', () => { if(!generatorView.hidden) renderScatter2D(scatterSVG); });
+
+patientsView = initPatientsView({
+  getCharacters: () => state.characters,
+  ageRanges,
+  attend: attendPatient
+});
+
+// Initial population: the saved one if there is one, otherwise a fresh one.
+const savedPopulation = loadPopulation();
+if(savedPopulation){
+  state.characters = savedPopulation.characters;
+  state.generated = savedPopulation.generated;
+  document.getElementById('popSize').value = state.characters.length;
+} else {
+  generatePopulation(parseInt(document.getElementById('popSize').value));
+}
+showView();
 
 if(window.lucide) window.lucide.createIcons();

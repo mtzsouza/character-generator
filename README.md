@@ -2,6 +2,24 @@
 
 A client-side population generator for exploring independent personality and functionality traits.
 
+## Waiting room
+
+The home page lists the generated patients as intake cards: name, age,
+occupation, referral and family history, the same level of information as the
+session's anamnese. Each card shows how complex the case is (from the hidden
+symptom network) as an unlabelled glyph and a level (leve, moderado, complexo),
+plus how many sessions were already held with that patient.
+
+- **Atender** prepares the case (generates the stories with Gemini, if not done
+  yet) and opens the session in a new tab.
+- Search by name or occupation, filter by case complexity and age range, or
+  start with a random patient.
+- The population and its stories are saved in the browser, so a reload keeps
+  them. Generating a new population keeps every patient whose case was
+  already prepared.
+- The generator (sliders, scatter plot, full profiles with scores and stories)
+  lives in the **Gerador** tab, out of the student's way.
+
 ## Features
 
 - Generates up to 1,000 characters with unique IDs.
@@ -103,20 +121,34 @@ domains and the family history, and Neuroticism strengthens the links.
 
 ## Run locally
 
-Serve the folder with any local static file server, then open `index.html` in a browser. For example:
+Requires Node 20 or newer. No install is needed to run the app itself:
 
 ```text
-python -m http.server
+npm run dev
 ```
 
-Open `http://localhost:8000`.
+Open `http://localhost:8000`. The dev server disables caching, so a reload
+always picks up the latest files.
 
-The JSON files are loaded by the browser at runtime, so a local HTTP server is recommended instead of opening the HTML file directly.
+Tests:
+
+```text
+npm test            # unit tests (symptom network, classifier, insight bands)
+npm run check       # syntax check of every JavaScript file
+npm install         # once, for the end-to-end tests
+npx playwright install chromium
+npm run test:e2e    # waiting room, generator tab, Atender flow, persistence
+```
+
+The end-to-end tests mock Gemini, so they need no API key and spend no quota.
 
 ## Project files
 
-- `index.html` - application markup
-- `style.css` - interface styling (shared by both pages)
+- `index.html` - application markup (waiting room and generator tabs)
+- `patients.js` - waiting room view
+- `scripts/dev-server.mjs` - local development server
+- `tests/e2e/` - end-to-end tests with a mocked Gemini
+- `style.css` - interface styling (shared by both pages); every colour comes from the tokens at the top
 - `app.js` - population generation and visualization logic
 - `chat.html` / `chat.js` - the isolated patient chat tab
 - `gemini.js` - shared Gemini client (API key storage, model fallback)

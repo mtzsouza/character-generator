@@ -3,20 +3,64 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Gerador de População de Personagens</title>
-  <link rel="stylesheet" href="style.css?v=26">
+  <title>Simulador clínico: pacientes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap">
+  <link rel="stylesheet" href="style.css?v=27">
 </head>
 <body>
   <main class="app-shell">
     <header class="page-header">
-      <div>
-        <h1>Gerador de População de Personagens</h1>
+      <div class="brand">
+        <p class="brand-name">Simulador clínico</p>
+        <nav class="view-tabs" aria-label="Seções">
+          <a href="#pacientes" data-view-link="pacientes">Pacientes</a>
+          <a href="#gerador" data-view-link="gerador">Gerador</a>
+        </nav>
       </div>
       <div class="header-actions">
         <button id="settingsBtn" class="icon-button" type="button" title="Configurações" aria-label="Configurações"><i data-lucide="settings" aria-hidden="true"></i></button>
       </div>
     </header>
 
+    <section id="view-pacientes" class="view patients-view" aria-labelledby="patientsTitle">
+      <div class="patients-intro">
+        <div>
+          <h1 id="patientsTitle">Quem você vai atender hoje?</h1>
+          <p class="patients-lede">Escolha um paciente e comece a sessão. Você conhece só o que está na ficha de triagem; o resto aparece na conversa.</p>
+        </div>
+        <button id="randomPatientBtn" type="button" class="secondary-button random-btn"><i data-lucide="shuffle" aria-hidden="true"></i> Atender um paciente aleatório</button>
+      </div>
+
+      <div class="patients-toolbar">
+        <label class="search-field" for="patientSearch">
+          <i data-lucide="search" aria-hidden="true"></i>
+          <span class="visually-hidden">Buscar paciente</span>
+          <input id="patientSearch" type="search" placeholder="Buscar por nome ou ocupação" autocomplete="off" />
+        </label>
+        <div class="segmented" role="group" aria-label="Complexidade do caso">
+          <button type="button" data-case-filter="" aria-pressed="true">Todos</button>
+          <button type="button" data-case-filter="leve" aria-pressed="false">Leves</button>
+          <button type="button" data-case-filter="moderado" aria-pressed="false">Moderados</button>
+          <button type="button" data-case-filter="complexo" aria-pressed="false">Complexos</button>
+        </div>
+        <label class="select-field" for="patientAgeFilter">
+          <span class="visually-hidden">Faixa etária</span>
+          <select id="patientAgeFilter"><option value="">Todas as idades</option></select>
+        </label>
+        <p id="patientCount" class="patient-count" aria-live="polite"></p>
+      </div>
+
+      <div id="patientList" class="patient-list"></div>
+      <button id="patientMoreBtn" type="button" class="secondary-button more-btn" hidden></button>
+    </section>
+
+    <section id="view-gerador" class="view generator-view" aria-labelledby="generatorTitle" hidden>
+    <div class="generator-intro">
+      <h1 id="generatorTitle">Gerador de população</h1>
+      <p>Ajuste as distribuições e clique num ponto do gráfico para ver o perfil completo, com notas e histórias. Os pacientes que já têm caso preparado são mantidos quando a população é gerada de novo.</p>
+    </div>
     <div class="workspace">
       <section class="panel controls-panel">
         <section class="population-controls">
@@ -28,6 +72,7 @@
             <label for="popSize">Tamanho da população
               <input id="popSize" type="number" min="1" max="1000" value="50" />
             </label>
+            <button id="regenerateBtn" type="button" class="secondary-button">Gerar nova população</button>
           </div>
         </section>
 
@@ -53,6 +98,8 @@
 
       </section>
     </div>
+    </section>
+  </main>
 
   <div class="tooltip" id="tooltip"></div>
   <div id="settingsModal" class="modal-backdrop" hidden>
@@ -121,6 +168,6 @@
   </div>
 
   <script src="https://unpkg.com/lucide@0.468.0"></script>
-  <script src="app.js?v=18" type="module"></script>
+  <script src="app.js?v=19" type="module"></script>
 </body>
 </html>
