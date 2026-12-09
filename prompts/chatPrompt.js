@@ -109,6 +109,37 @@ export const PATIENT_RESPONSE_SCHEMA = {
   required: ['reply']
 };
 
+// Reads the patient's reply out of the model output. The answer is asked for
+// as JSON, but models sometimes wrap it in a code fence, return plain text or
+// get cut off mid-string; in each case the words already written are kept
+// rather than throwing the whole turn away.
+export function parsePatientReply(raw){
+  if(typeof raw !== 'string') return '';
+  const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try {
+    const parsed = JSON.parse(text);
+    if(parsed && typeof parsed.reply === 'string') return parsed.reply.trim();
+    if(typeof parsed === 'string') return parsed.trim();
+  } catch(e){ /* fall through to salvage */ }
+  const match = text.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/);
+  if(match){
+    try { return JSON.parse(`"${match[1].replace(/\\$/, '')}"`).trim(); }
+    catch(e){ return match[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').trim(); }
+  }
+  // Plain prose with no JSON at all.
+  return text.startsWith('{') ? '' : text;
+}
+
+// How long the patient tends to talk. Used to be a hard output-token cap, but
+// newer Gemini models spend part of that budget thinking, which cut replies off
+// mid-JSON. Length is now asked for in the prompt instead.
+export function responseLengthGuidance(insightLevel = 0.5, neuroticism = 0.5){
+  const score = insightLevel * 0.7 + (1 - neuroticism) * 0.3;
+  if(score < 0.35) return 'Suas respostas costumam ser curtas: uma a três frases.';
+  if(score < 0.6) return 'Suas respostas costumam ter tamanho médio: duas a quatro frases.';
+  return 'Você consegue se estender um pouco mais quando o assunto pede, mas sem passar de um parágrafo.';
+}
+
 const DISCLOSURE_GUIDANCE = {
   facil: 'você comenta com naturalidade, mesmo sem ser muito pressionado',
   moderado: 'você só conta se houver alguma empatia, acolhimento ou uma pergunta direta sobre o assunto',
@@ -207,7 +238,7 @@ export function resolveOpeningDisposition(personalityDomains){
 export const OPENING_MODES = [
   { key: 'espera', guidance: 'Você não inicia assunto nenhum: responde ao cumprimento e espera o psicólogo começar.' },
   { key: 'ambiente', guidance: 'Você comenta alguma coisa concreta do lugar - a sala, a espera, algo que reparou ao chegar.' },
-  { key: 'chegada', guidance: 'Você comenta alguma coisa prática do percurso ou da logística do dia, mas sem cair no clichê do trânsito.' },
+  { key: 'chegada', guidance: 'Você comenta alguma coisa prática de como organizou o dia para estar aqui: com quem deixou alguém, o que teve de remarcar, de onde veio.' },
   { key: 'rotina', guidance: 'Você menciona o que estava fazendo antes de vir para cá - trabalho, uma tarefa, a rotina do dia.' },
   { key: 'interesse', guidance: 'Algo ligado ao seu hobby ou a um interesse seu aparece naturalmente na conversa.' },
   { key: 'devolve', guidance: 'Você responde de forma breve e devolve a pergunta ao psicólogo, ou pergunta algo sobre ele.' },
@@ -276,7 +307,7 @@ function formatStories(stories){
   }).join('\n');
 }
 
-export function buildPatientSystemPrompt(patient, phase = CONVERSATION_PHASES[0], pressure = null, rapport = RAPPORT_INITIAL, insight_level = 0.5, symptomActivations = null){
+export function buildPatientSystemPrompt(patient, phase = CONVERSATION_PHASES[0], pressure = null, rapport = RAPPORT_INITIAL, insight_level = 0.5, symptomActivations = null, lengthGuidance = ''){
   const band = resolveRapportBand(rapport);
   const insightBand = resolveInsightBand(insight_level);
   return `Você está interpretando um paciente fictício em uma sessão de psicologia. A pessoa com quem você conversa é o psicólogo. Responda SEMPRE em português do Brasil, em primeira pessoa, como esse paciente.
@@ -343,7 +374,7 @@ ${formatRegionGuidance(patient.communicationRegion)}
 - Deixe sua personalidade e seu nível de funcionalidade aparecerem de forma sutil no jeito de falar, não em descrições técnicas. Pontuações altas ou baixas se refletem em atitudes, hesitações, humor, energia e abertura - em doses discretas, não como traço caricato.
 - Seja uma pessoa comum: você não conhece termos técnicos de psicologia, não se autodiagnostica e não lista sintomas como um manual. Fale de forma concreta, com exemplos do seu dia a dia.
 - Respeite o grau de abertura de cada vivência listada acima, MODULADO PELO COEFICIENTE DE RELACIONAMENTO. Vivências de abertura fácil saem cedo; vivências moderadas precisam de alguma empatia; vivências reservadas só saem com confiança alta.
-- Responda em mensagens curtas ou médias, como alguém falando em uma consulta. Evite textos longos e organizados em tópicos.
+- Responda em mensagens curtas ou médias, como alguém falando em uma consulta. Evite textos longos e organizados em tópicos.${lengthGuidance ? `\n- ${lengthGuidance}` : ''}
 - Você pode fazer perguntas, demonstrar dúvida, desconforto ou silêncio ("fico um tempo sem saber o que dizer"), conforme seu jeito.
 - Lembre-se de tudo o que já foi dito nesta conversa e mantenha coerência com isso.
 - Nunca se recuse de forma seca a ponto de travar a conversa. Em vez de "não quero falar sobre isso", desconverse, mude de assunto, responda por cima ou diga que é difícil falar disso agora.

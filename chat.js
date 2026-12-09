@@ -3,7 +3,7 @@
 
 import { generateContent, responseText, getGeminiApiKey } from './gemini.js';
 import { DEFAULT_SESSION_MINUTES } from './settings.js';
-import { buildPatientSystemPrompt, resolvePhase, resolveSessionPressure, RAPPORT_INITIAL, RAPPORT_MAX, RAPPORT_MIN, normalizeRapportDelta, applyRapportDelta, PATIENT_RESPONSE_SCHEMA } from './prompts/chatPrompt.js';
+import { buildPatientSystemPrompt, parsePatientReply, responseLengthGuidance, resolvePhase, resolveSessionPressure, RAPPORT_INITIAL, RAPPORT_MAX, RAPPORT_MIN, normalizeRapportDelta, applyRapportDelta, PATIENT_RESPONSE_SCHEMA } from './prompts/chatPrompt.js';
 import { buildGuardrailPrompt, GUARDRAIL_RESPONSE_SCHEMA, GUARDRAIL_NOTICES, OVERRIDABLE_CATEGORIES } from './prompts/guardrailPrompt.js';
 import { DIAGRAM_FIELDS, buildDiagramForm } from './diagram.js';
 import { buildReviewPrompt, REVIEW_RESPONSE_SCHEMA } from './prompts/reviewPrompt.js';
@@ -217,7 +217,7 @@ async function submitSessionForReview(){
     // Call Gemini for review generation
     const data = await generateContent({
       contents: [{ parts: [{ text: reviewPromptText }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: REVIEW_RESPONSE_SCHEMA, max_output_tokens: 2000 }
+      generationConfig: { responseMimeType: 'application/json', responseSchema: REVIEW_RESPONSE_SCHEMA }
     });
 
     const reportJson = responseText(data);
@@ -755,34 +755,39 @@ async function sendMessage(text, { skipGuardrail = false } = {}){
     // wherever the conversation actually was.
     const exchange = history.filter(message => message.role === 'user').length;
 
-    // Calculate max_tokens based on insight_level and current Neuroticism (mood).
     const insight_level = typeof patient.insight_level === 'number' ? patient.insight_level : 0.5;
-    const neuroticism = typeof patient.personalityDomains?.N === 'number' ? patient.personalityDomains.N / 10 : 0.5; // 0–1 scale
-    const baseMood = Math.max(0.3, Math.min(1.0, neuroticism)); // clamp to 0.3–1.0
-    const maxTokens = Math.round(200 + (insight_level * 500) + (baseMood * 200));
-
-    const data = await generateContent({
-      systemInstruction: { parts: [{ text: buildPatientSystemPrompt(patient, resolvePhase(exchange), resolveSessionPressure(remainingRatio, isFinalMessage), rapportAfter, insight_level, symptomsAfter && symptomsAfter.activations) }] },
+    const neuroticism = typeof patient.personalityDomains?.N === 'number' ? patient.personalityDomains.N / 10 : 0.5;
+    const request = {
+      systemInstruction: { parts: [{ text: buildPatientSystemPrompt(patient, resolvePhase(exchange), resolveSessionPressure(remainingRatio, isFinalMessage), rapportAfter, insight_level, symptomsAfter && symptomsAfter.activations, responseLengthGuidance(insight_level, neuroticism)) }] },
       contents: history.map(message => ({ role: message.role, parts: [{ text: message.text }] })),
-      generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA, max_output_tokens: maxTokens }
-    });
-    const responseJson = responseText(data);
-    if(!responseJson) throw new Error('O paciente não respondeu. Tente enviar novamente.');
-    let parsed;
-    try {
-      parsed = JSON.parse(responseJson);
-    } catch(e){
-      throw new Error('Resposta do paciente não é um JSON válido.');
+      generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA }
+    };
+    // One automatic retry: an empty or unreadable answer is usually a one-off.
+    let reply = '';
+    for(let attempt = 0; attempt < 2 && !reply; attempt++){
+      reply = parsePatientReply(responseText(await generateContent(request)));
     }
-    const reply = parsed.reply || '';
-    if(!reply) throw new Error('O paciente não respondeu. Tente enviar novamente.');
+    if(!reply) throw new Error('O paciente não conseguiu responder.');
     history.push({
       role: 'model', text: reply, rapport: rapportAfter, rapportDelta: delta,
       ...(symptomsAfter ? { symptoms: { activations: snapshot(symptomsAfter.activations), shift: symptomsAfter.shift } } : {})
     });
     saveJSON(HISTORY_KEY, history);
   } catch(err){
-    showChatError((err && err.message) || 'Erro ao falar com o paciente.');
+    // Take the unanswered message back out, so the conversation never has a
+    // question without a reply, and hand it back for a one-click resend.
+    if(history.length && history[history.length - 1].role === 'user' && history[history.length - 1].text === text){
+      history.pop();
+      saveJSON(HISTORY_KEY, history);
+    }
+    if(isFinalMessage){
+      finalMessageUsed = false;
+      persistTimer();
+      renderTimerChrome();
+    }
+    if(!chatInput.value.trim()) chatInput.value = text;
+    renderMessages();
+    showChatError(`${(err && err.message) || 'Erro ao falar com o paciente.'} Sua mensagem voltou para a caixa de texto: envie de novo.`);
   }
   setPending(false);
 }

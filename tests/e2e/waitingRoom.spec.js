@@ -89,3 +89,30 @@ test('regenerating keeps prepared patients', async ({ page, context }) => {
   await expect(page.locator('.patient-card h3').first()).toHaveText(name);
   await expect(page.locator('.patient-card').first().locator('.patient-sessions')).toHaveText('Caso preparado');
 });
+
+test('a cut-off patient reply is kept, and a failed one hands the message back', async ({ page, context }) => {
+  await mockGemini(context);
+  let mode = 'truncated';
+  await context.route('**/generativelanguage.googleapis.com/**', async (route, request) => {
+    const body = JSON.parse(request.postData());
+    if(!body.systemInstruction) return route.fallback();
+    const text = mode === 'truncated' ? '{"reply": "Ah, eu tava sentindo um aperto no peito e' : '{"broken';
+    await route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }) });
+  });
+  await page.goto('/');
+  const [chat] = await Promise.all([context.waitForEvent('page'), page.locator('.attend-btn').first().click()]);
+  await chat.waitForURL(/chat\.html/);
+  await chat.locator('#timerStartBtn').click();
+
+  await chat.locator('#chatInput').fill('Oi, como você está?');
+  await chat.locator('#sendBtn').click();
+  await expect(chat.getByText('Ah, eu tava sentindo um aperto no peito e')).toBeVisible();
+
+  mode = 'broken';
+  await chat.locator('#chatInput').fill('E o que o médico disse?');
+  await chat.locator('#sendBtn').click();
+  await expect(chat.locator('#chatError')).toContainText('Sua mensagem voltou para a caixa de texto');
+  await expect(chat.locator('#chatInput')).toHaveValue('E o que o médico disse?');
+  await expect(chat.locator('.from-psychologist')).toHaveCount(1);
+});

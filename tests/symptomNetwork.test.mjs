@@ -122,3 +122,21 @@ test('insight bands have no gaps', () => {
   assert.equal(resolveInsightBand(0.66).key, 'high');
   assert.equal(resolveInsightBand(1).key, 'high');
 });
+
+import { parsePatientReply, responseLengthGuidance } from '../prompts/chatPrompt.js';
+
+test('patient reply survives malformed model output', () => {
+  assert.equal(parsePatientReply('{"reply": "Oi, tudo bem."}'), 'Oi, tudo bem.');
+  assert.equal(parsePatientReply('```json\n{"reply": "Oi."}\n```'), 'Oi.');
+  // Cut off mid-string, as when the output budget runs out.
+  assert.equal(parsePatientReply('{"reply": "Ah, eu tava sentindo um aperto no peito e uma'), 'Ah, eu tava sentindo um aperto no peito e uma');
+  assert.equal(parsePatientReply('{"reply": "Ele disse \\"estresse\\" e'), 'Ele disse "estresse" e');
+  assert.equal(parsePatientReply('Só texto, sem JSON.'), 'Só texto, sem JSON.');
+  assert.equal(parsePatientReply('{"outra": 1'), '');
+  assert.equal(parsePatientReply(''), '');
+});
+
+test('reply length follows insight and neuroticism', () => {
+  assert.match(responseLengthGuidance(0.1, 0.8), /curtas/);
+  assert.match(responseLengthGuidance(0.9, 0.2), /parágrafo/);
+});
