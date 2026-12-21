@@ -18,6 +18,7 @@ import { buildLifePrompt, LIFE_RESPONSE_SCHEMA } from './prompts/lifePrompt.js';
 import { buildSessionSummaryPrompt, SESSION_SUMMARY_SCHEMA, buildIntervalPrompt, INTERVAL_SCHEMA } from './prompts/casePrompt.js';
 import { advanceCase, scoreMeasures, mulberry32, seedFrom } from './caseEngine.js';
 import { speechProfile, turnDirective } from './patientDesign.js';
+import { INNER_RESPONSE_SCHEMA, buildInnerDirective, buildSpeechDirective, sanitizeInner, sizeFor } from './prompts/innerPrompt.js';
 import { createNetwork, advance, interventionInputs, snapshot } from './symptomNetwork.js';
 
 export const CONTEXT_TURNS = 6;
@@ -84,12 +85,17 @@ export function applyClassification({ patient, history, symptomModel, classifica
 }
 
 // `history` must already end with the psychologist's message. `timing` is
-// { remainingRatio, isFinalMessage }. Throws when no usable reply comes back.
-export async function generatePatientReply(generate, { patient, history, rapport, symptoms, timing }){
+// { remainingRatio, isFinalMessage }. Returns { reply, inner }: `inner` is the
+// hidden plan the patient made before speaking (null for patients from before
+// the speech profile, or when that step failed). Throws when no usable reply
+// comes back.
+export async function generatePatientTurn(generate, { patient, history, rapport, symptoms, timing }){
   const exchange = history.filter(message => message.role === 'user').length;
   const insight = typeof patient.insight_level === 'number' ? patient.insight_level : 0.5;
   const neuroticism = typeof patient.personalityDomains?.N === 'number' ? patient.personalityDomains.N / 10 : 0.5;
-  const system = buildPatientSystemPrompt(
+  const profile = patient.life ? speechProfile(patient) : null;
+  const directive = profile ? turnDirective(patient, profile, { sessionNumber: patient.sessionNumber || 1, exchange }) : null;
+  const system = closing => buildPatientSystemPrompt(
     patient,
     resolvePhase(exchange, patient.sessionNumber || 1),
     resolveSessionPressure(timing.remainingRatio, timing.isFinalMessage),
@@ -97,26 +103,65 @@ export async function generatePatientReply(generate, { patient, history, rapport
     insight,
     symptoms && symptoms.activations,
     // Patients from before the speech profile keep the old length hint.
-    patient.life ? '' : responseLengthGuidance(insight, neuroticism),
-    patient.life ? turnDirective(patient, speechProfile(patient), { sessionNumber: patient.sessionNumber || 1, exchange }).text : ''
+    profile ? '' : responseLengthGuidance(insight, neuroticism),
+    closing
   );
+  const contents = history.map(message => ({ role: message.role, parts: [{ text: message.text }] }));
+
+  // Camada D: decide first, then speak. Fails open to the plain directive.
+  let inner = null;
+  if(directive){
+    const previous = history.filter(m => m.role === 'model').map(m => m.inner);
+    try {
+      const data = await generate({
+        systemInstruction: { parts: [{ text: system(buildInnerDirective(directive, previous)) }] },
+        contents,
+        generationConfig: { responseMimeType: 'application/json', responseSchema: INNER_RESPONSE_SCHEMA }
+      });
+      const raw = responseText(data);
+      inner = raw ? sanitizeInner(JSON.parse(raw)) : null;
+    } catch(err){
+      if(typeof console !== 'undefined') console.warn('Pensamento do paciente falhou:', err);
+      inner = null;
+    }
+  }
+
+  const closing = inner ? buildSpeechDirective(inner, directive, profile) : (directive ? directive.text : '');
   const request = {
-    systemInstruction: { parts: [{ text: system }] },
-    contents: history.map(message => ({ role: message.role, parts: [{ text: message.text }] })),
+    systemInstruction: { parts: [{ text: system(closing) }] },
+    contents,
     generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA }
   };
+  const limit = inner ? sizeFor(inner, directive).max : (directive ? directive.max : Infinity);
   // One automatic retry: an empty or unreadable answer is usually a one-off.
+  // A reply far over its maximum gets one more try, and the shorter one stays.
   let reply = '';
   for(let attempt = 0; attempt < 2 && !reply; attempt++){
     reply = parsePatientReply(responseText(await generate(request)));
   }
   if(!reply) throw new Error('O paciente não conseguiu responder.');
-  return reply;
+  if(countWords(reply) > limit * 1.5){
+    try {
+      const again = parsePatientReply(responseText(await generate(request)));
+      if(again && countWords(again) < countWords(reply)) reply = again;
+    } catch(err){ /* keep the first reply */ }
+  }
+  return { reply, inner };
 }
 
-export function modelEntry(reply, { rapportAfter, delta, symptomsAfter }){
+export function countWords(text){
+  return (String(text).match(/[\p{L}\p{N}]+/gu) || []).length;
+}
+
+// Older callers that only want the text.
+export async function generatePatientReply(generate, args){
+  return (await generatePatientTurn(generate, args)).reply;
+}
+
+export function modelEntry(reply, { rapportAfter, delta, symptomsAfter }, inner = null){
   return {
     role: 'model', text: reply, rapport: rapportAfter, rapportDelta: delta,
+    ...(inner ? { inner } : {}),
     ...(symptomsAfter ? { symptoms: { activations: snapshot(symptomsAfter.activations), shift: symptomsAfter.shift, learned: symptomsAfter.learned || {} } } : {})
   };
 }
@@ -127,10 +172,10 @@ export async function runTurn(generate, { patient, history, symptomModel, text, 
   const classification = await classifyIntervention(generate, text, history);
   const turn = applyClassification({ patient, history, symptomModel, classification });
   const userEntry = { role: 'user', text, intervention: classification.intervention, targets: classification.targets };
-  const reply = await generatePatientReply(generate, {
+  const { reply, inner } = await generatePatientTurn(generate, {
     patient, history: [...history, userEntry], rapport: turn.rapportAfter, symptoms: turn.symptomsAfter, timing
   });
-  return { userEntry, modelEntry: modelEntry(reply, turn), classification };
+  return { userEntry, modelEntry: modelEntry(reply, turn, inner), classification };
 }
 
 // --- Case preparation ------------------------------------------------------------------

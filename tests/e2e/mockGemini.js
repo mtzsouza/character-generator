@@ -10,7 +10,10 @@ export async function mockGemini(context){
     const body = JSON.parse(route.request().postData());
     const text = JSON.stringify(body);
     let kind, answer;
-    if(body.systemInstruction){
+    if(body.systemInstruction && body.generationConfig?.responseSchema?.properties?.entendeu){
+      kind = 'inner';
+      answer = { entendeu: 'Ela quer saber como eu estou', sente: 'cansaço', quer: 'não parecer fraco', vaiContar: 'que está difícil', vaiGuardar: 'que chorei ontem', vontadeDeFalar: 'pouco' };
+    } else if(body.systemInstruction){
       kind = 'patient';
       answer = { reply: 'Ah... tá difícil, sabe. Nada tem tido graça.' };
     } else if(text.includes('gerador de histórias')){

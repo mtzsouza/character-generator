@@ -138,7 +138,11 @@ test('a case continues across sessions', async ({ page, context }) => {
   expect(firstPrompt).not.toContain('Faz tudo sozinha para evitar conflito.');
   expect(firstPrompt).toContain('Eu não dou conta sozinha');
   expect(firstPrompt).toContain('SEU JEITO DE FALAR');
-  expect(firstPrompt).toMatch(/PARA ESTA RESPOSTA[^\n]*\n- (Tamanho: |Uma ou duas palavras)/);
+  // Camada D: the patient decided first, and speaks from that decision.
+  expect(calls.filter(c => c.kind === 'inner')).toHaveLength(1);
+  expect(firstPrompt).toContain('Você entendeu assim: Ela quer saber como eu estou');
+  expect(firstPrompt).toContain('Não vai contar: que chorei ontem');
+  expect(firstPrompt).toMatch(/Tamanho: uma frase curta, e pare, no máximo 20 palavras/);
 
   // Scales: the patient fills them in.
   await chat.getByRole('button', { name: 'Escalas' }).click();
@@ -162,6 +166,9 @@ test('a case continues across sessions', async ({ page, context }) => {
   await chat.locator('#chatInput').fill('E como foram esses dias?');
   await chat.locator('#sendBtn').click();
   await expect(chat.locator('.from-patient')).toHaveCount(1);
+  // The reply comes after the hidden thinking step, so wait for its call.
+  await expect.poll(() => calls.filter(c => c.kind === 'patient').length).toBe(2);
+  await expect(chat.getByText('Nada tem tido graça.')).toBeVisible();
   const secondPrompt = calls.filter(c => c.kind === 'patient').pop().body.systemInstruction.parts[0].text;
   expect(secondPrompt).toContain('ESTA É A SESSÃO 2');
   expect(secondPrompt).toContain('A mãe, Rita, foi ao médico na quarta.');
@@ -174,6 +181,12 @@ test('a case continues across sessions', async ({ page, context }) => {
   await chat.locator('#timerEndBtn').click();
   await expect(chat.locator('#reviewContent')).toContainText('Entre a sessão anterior e esta');
   await expect(chat.locator('#reviewContent')).toContainText('Anotar a hora que dorme');
+  // And the patient's hidden thoughts, closed until opened.
+  const thoughts = chat.locator('#reviewContent details.thoughts');
+  await expect(thoughts).toContainText('O que o paciente pensou antes de cada resposta');
+  await thoughts.locator('summary').click();
+  await expect(thoughts).toContainText('Guardou: que chorei ontem');
+  if(process.env.SHOT) await thoughts.screenshot({ path: process.env.SHOT });
   const review = calls.find(c => c.kind === 'review').body.contents[0].parts[0].text;
   expect(review).toContain('ENTRE A SESSÃO ANTERIOR E ESTA');
   expect(review).toContain('Faz tudo sozinha para evitar conflito.');

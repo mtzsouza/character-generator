@@ -4,11 +4,12 @@
 import { generateContent, responseText, getGeminiApiKey } from './gemini.js';
 import { DEFAULT_SESSION_MINUTES } from './settings.js';
 import { RAPPORT_INITIAL, RAPPORT_MAX, RAPPORT_MIN } from './prompts/chatPrompt.js';
-import { createSymptomModel, currentSymptomState as symptomStateOf, currentRapport as rapportOf, classifyIntervention as classifyWith, applyClassification, generatePatientReply, modelEntry, CONTEXT_TURNS } from './sessionEngine.js';
+import { createSymptomModel, currentSymptomState as symptomStateOf, currentRapport as rapportOf, classifyIntervention as classifyWith, applyClassification, generatePatientTurn, modelEntry, CONTEXT_TURNS } from './sessionEngine.js';
 import { buildGuardrailPrompt, GUARDRAIL_RESPONSE_SCHEMA, GUARDRAIL_NOTICES, OVERRIDABLE_CATEGORIES } from './prompts/guardrailPrompt.js';
 import { DIAGRAM_FIELDS, buildDiagramForm } from './diagram.js';
 import { buildReviewPrompt, REVIEW_RESPONSE_SCHEMA } from './prompts/reviewPrompt.js';
 import { describeTrajectoryForReview, symptomLabel, SYMPTOM_KEYS } from './symptomNetwork.js';
+import { describeInnerForReview } from './prompts/innerPrompt.js';
 import { initFollowUp, describeIntervalForReview, intervalHtml, describeMeasuresForReview } from './chatFollowUp.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -222,7 +223,8 @@ async function submitSessionForReview(){
     const supervisionContext = [
       trajectory ? trajectory.text : '',
       describeIntervalForReview(patient.lastInterval),
-      followUp ? describeMeasuresForReview(followUp.measures, followUp.measuresApplied()) : ''
+      followUp ? describeMeasuresForReview(followUp.measures, followUp.measuresApplied()) : '',
+      innerThoughtsForReview()
     ].filter(Boolean).join('\n\n');
     const reviewPromptText = buildReviewPrompt(patient, history, diagramData, supervisionContext);
 
@@ -238,6 +240,8 @@ async function submitSessionForReview(){
     const report = JSON.parse(reportJson);
     if(trajectory) report.trajetoria = trajectory.rows;
     if(patient.lastInterval) report.intervalo = patient.lastInterval;
+    const thoughts = innerThoughts();
+    if(thoughts.length) report.pensamentos = thoughts;
     if(followUp && followUp.measures && followUp.measuresApplied()) report.escalas = followUp.measures;
 
     // Store report in sessionStorage
@@ -343,6 +347,7 @@ function formatReportHtml(report){
 
     ${intervalHtml(report.intervalo)}
     ${formatTrajectoryHtml(report.trajetoria)}
+    ${innerThoughtsHtml(report.pensamentos)}
     ${report.escalas ? `<div class="report-section"><h3>Escalas aplicadas</h3><p>PHQ-9: <strong>${report.escalas.phq9.total}</strong> (${report.escalas.phq9.faixa}). GAD-7: <strong>${report.escalas.gad7.total}</strong> (${report.escalas.gad7.faixa}).</p></div>` : ''}
 
     <div class="report-section">
@@ -351,6 +356,42 @@ function formatReportHtml(report){
     </div>
   `;
   return html;
+}
+
+// The hidden plan behind each reply (camada D), for the supervision report.
+function innerThoughts(){
+  const out = [];
+  for(let i = 1; i < history.length; i++){
+    const m = history[i];
+    if(m.role === 'model' && m.inner && history[i - 1].role === 'user') out.push({ fala: history[i - 1].text, inner: m.inner });
+  }
+  return out;
+}
+
+function innerThoughtsForReview(){
+  const text = describeInnerForReview(history);
+  return text ? `O QUE O PACIENTE PENSOU ANTES DE CADA RESPOSTA (oculto, o estudante não via):\n${text}\nUse isto para mostrar ao estudante onde o paciente entendeu outra coisa, o que guardou e como as falas do estudante mudaram o que ele sentia e queria.` : '';
+}
+
+function escapeText(value){
+  return String(value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function innerThoughtsHtml(list){
+  if(!Array.isArray(list) || !list.length) return '';
+  const items = list.map(t => `<li>
+      <p class="thought-question">Você: “${escapeText(t.fala)}”</p>
+      <p><strong>Entendeu:</strong> ${escapeText(t.inner.entendeu)}</p>
+      <p><strong>Sentia:</strong> ${escapeText(t.inner.sente)} · <strong>Queria:</strong> ${escapeText(t.inner.quer)}</p>
+      ${t.inner.vaiGuardar ? `<p><strong>Guardou:</strong> ${escapeText(t.inner.vaiGuardar)}</p>` : ''}
+    </li>`).join('');
+  return `<div class="report-section">
+    <details class="thoughts">
+      <summary><h3>O que o paciente pensou antes de cada resposta</h3></summary>
+      <p class="thoughts-note">Gabarito: o paciente decidia isto em segredo antes de falar.</p>
+      <ol class="thoughts-list">${items}</ol>
+    </details>
+  </div>`;
 }
 
 function downloadReport(){
@@ -407,6 +448,11 @@ function formatReportText(report){
     ...(Array.isArray(report.trajetoria) && report.trajetoria.length ? [
       'EVOLUÇÃO DOS SINTOMAS NA SESSÃO (GABARITO)',
       ...report.trajetoria.map(r => `${r.label}: ${Math.round(r.start * 100)}% -> ${Math.round(r.end * 100)}%`),
+      ''
+    ] : []),
+    ...(Array.isArray(report.pensamentos) && report.pensamentos.length ? [
+      'O QUE O PACIENTE PENSOU ANTES DE CADA RESPOSTA (GABARITO)',
+      ...report.pensamentos.map(t => `Você: ${t.fala}\n  Entendeu: ${t.inner.entendeu}\n  Sentia: ${t.inner.sente}\n  Queria: ${t.inner.quer}\n  Guardou: ${t.inner.vaiGuardar || 'nada'}`),
       ''
     ] : []),
     'RESUMO CLÍNICO',
@@ -748,11 +794,11 @@ async function sendMessage(text, { skipGuardrail = false } = {}){
   history.push({ role: 'user', text, intervention: classification.intervention, targets: classification.targets });
   saveJSON(HISTORY_KEY, history);
   try {
-    const reply = await generatePatientReply(generateContent, {
+    const { reply, inner } = await generatePatientTurn(generateContent, {
       patient, history, rapport: turn.rapportAfter, symptoms: turn.symptomsAfter,
       timing: { remainingRatio, isFinalMessage }
     });
-    history.push(modelEntry(reply, turn));
+    history.push(modelEntry(reply, turn, inner));
     saveJSON(HISTORY_KEY, history);
   } catch(err){
     // Take the unanswered message back out, so the conversation never has a

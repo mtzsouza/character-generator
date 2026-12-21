@@ -233,7 +233,7 @@ async function runVersion(){
       const timing = { remainingRatio: 1 - i / ROTEIRO.length, isFinalMessage: false };
       const { userEntry, modelEntry, classification } = await engine.runTurn(generate, { patient, history, symptomModel, text: fala, timing });
       history.push(userEntry, modelEntry);
-      turnos.push({ fala, objetivo: ROTEIRO[i].objetivo, resposta: modelEntry.text, intervencao: classification.intervention, rapport: modelEntry.rapport });
+      turnos.push({ fala, objetivo: ROTEIRO[i].objetivo, resposta: modelEntry.text, intervencao: classification.intervention, rapport: modelEntry.rapport, ...(modelEntry.inner ? { pensou: modelEntry.inner } : {}) });
       await writeJSON(transcriptPath, { id: base.id, nome: base.name, turnos, history });
       process.stdout.write(`\r${base.id}: fala ${i + 1}/${ROTEIRO.length}   `);
     }
@@ -394,6 +394,9 @@ let mockCounter = 0;
 async function mockGenerate(body){
   const text = JSON.stringify(body);
   const wrap = obj => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(obj) }] } }] });
+  if(body.systemInstruction && body.generationConfig?.responseSchema?.properties?.entendeu){
+    return wrap({ entendeu: 'quer saber do meu dia', sente: 'cansaço', quer: 'não incomodar', vaiContar: 'o mercado', vaiGuardar: '', vontadeDeFalar: 'pouco' });
+  }
   if(body.systemInstruction){
     mockCounter++;
     const sys = body.systemInstruction.parts[0].text;

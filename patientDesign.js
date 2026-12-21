@@ -246,7 +246,7 @@ export function turnDirective(patient, profile, { sessionNumber = 1, exchange = 
     ? `Jeito: ${ANSWER_MODES[mode].rule}`
     : 'Jeito: responda ao que foi perguntado, do seu jeito.';
   const ticLine = tic ? `Pode usar "${tic}" uma vez.` : `Não use "${profile.tics.join('" nem "')}" nesta resposta.`;
-  return { words, mode, tic, text: `PARA ESTA RESPOSTA (vale mais do que qualquer orientação de tamanho acima):\n- ${size}\n- ${how}\n- ${ticLine}\n- Se o psicólogo perguntou algo sério sobre risco ou segurança, responda com sinceridade, sem desvio.` };
+  return { words, mode, tic, level: l.key, max: l.max, text: `PARA ESTA RESPOSTA (vale mais do que qualquer orientação de tamanho acima):\n- ${size}\n- ${how}\n- ${ticLine}\n- Se o psicólogo perguntou algo sério sobre risco ou segurança, responda com sinceridade, sem desvio.` };
 }
 
 // --- Biography theme and core belief ----------------------------------------------------------

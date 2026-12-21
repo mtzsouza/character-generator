@@ -143,6 +143,12 @@ trust), sometimes a present event brings an old one up in passing, and how far
 the patient links past and present depends on insight. Supervision uses the
 conceptualisation as the answer key for the student's diagram.
 
+## Thinking before speaking
+
+Before each answer the patient decides, in a hidden step, what they understood of the psychologist's message (sometimes wrongly), what they feel, what they want from answering, what they will tell, what they will keep and how much they feel like talking (`prompts/innerPrompt.js`). The answer is then written from that decision, with a hard word limit; a reply far over the limit gets one more try and the shorter one stays. Asked only to "answer briefly" or "misunderstand", models stay helpful and complete; as a decision of the character, a short or off-target answer has a reason.
+
+The plan never appears in the session. It is kept with each reply and shown in the supervision report ("O que o paciente pensou antes de cada resposta"), and the supervisor uses it to show where the patient understood something else or held something back. It costs one extra, short model call per answer. If that call fails, the patient answers as before.
+
 ## Follow-up across sessions
 
 When a session is over, **Próxima sessão** moves the case on by one week, two

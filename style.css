@@ -2564,3 +2564,14 @@ input, select, textarea {
 .attr-row strong {
   text-align: right;
 }
+
+/* Camada D: hidden thoughts in the supervision report */
+.thoughts summary { cursor: pointer; list-style: none; }
+.thoughts summary::-webkit-details-marker { display: none; }
+.thoughts summary h3 { display: inline; }
+.thoughts summary h3::after { content: ' +'; color: var(--text-muted, #777); font-weight: 400; }
+.thoughts[open] summary h3::after { content: ' −'; }
+.thoughts-note { font-size: 0.9em; opacity: 0.75; }
+.thoughts-list { padding-left: 1.2em; display: grid; gap: 0.8em; }
+.thoughts-list li p { margin: 0.15em 0; }
+.thought-question { font-style: italic; opacity: 0.8; }
