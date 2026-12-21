@@ -34,9 +34,20 @@ async function requestModel(model, body){
     const err = new Error(`Falha ao chamar o Gemini (${response.status})${detail ? ': ' + detail : ''}`);
     err.status = response.status;
     err.overloaded = isOverloadError(response.status, detail);
+    // A spent daily quota is not an overload: retrying or switching to the
+    // fallback model (which has an even smaller free quota) does not help.
+    err.dailyQuota = response.status === 429 && /per ?day|PerDay|requests_per_day/i.test(detail);
+    if(err.dailyQuota) err.overloaded = false;
     throw err;
   }
   return response.json();
+}
+
+// One specific model, no fallback. The evaluation uses it so a comparison never
+// mixes two models.
+export function generateContentWith(model, body){
+  if(!getGeminiApiKey()) throw new Error('Nenhuma chave de API configurada.');
+  return requestModel(model, body);
 }
 
 // Calls the primary model, retrying once against the fallback model when the

@@ -169,6 +169,21 @@ npm run avaliar -- --versao nova
 npm run avaliar -- --comparar base,nova
 ```
 
+It can also run on Claude, which helps when the free Gemini quota runs out
+(the free tier allows only a few dozen requests a day). Use the same provider
+for every version you compare:
+
+```text
+set ANTHROPIC_API_KEY=your-key
+npm run avaliar -- --provedor claude --versao base-claude --codigo avaliacao/linha-de-base
+npm run avaliar -- --provedor claude --versao nova-claude
+npm run avaliar -- --comparar base-claude,nova-claude
+```
+
+The model is pinned for the whole run (no fallback model), so a comparison never
+mixes two models. When the daily quota or the credits run out, the run stops
+with a message and resumes where it stopped next time.
+
 The comparison writes a side-by-side report and a blind reading pack (each
 transcript under a random code, the key in a separate file). About 400 calls per
 version; with the default limit of 12 calls per minute it takes around 35
@@ -230,6 +245,7 @@ The end-to-end tests mock Gemini, so they need no API key and spend no quota.
 - `prompts/lifePrompt.js`, `prompts/casePrompt.js` - present life; session summary and interval narrative
 - `data/lifeEvents.js` - life events catalogue
 - `avaliacao/` - fixed evaluation
+- `claude.js` - Claude (Anthropic API) behind the same interface as `gemini.js`
 - `scripts/dev-server.mjs` - local development server
 - `tests/e2e/` - end-to-end tests with a mocked Gemini
 - `style.css` - interface styling (shared by both pages); every colour comes from the tokens at the top

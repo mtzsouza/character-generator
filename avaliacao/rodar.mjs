@@ -36,11 +36,13 @@ if(args.ajuda || args.help){
   npm run avaliar -- --versao <nome>                 roda o teste com o código atual
   npm run avaliar -- --versao base --codigo avaliacao/linha-de-base
   npm run avaliar -- --comparar base,nova            compara duas versões já rodadas
-Opções: --pacientes 10  --rpm 12  --sem-juiz  --mock`);
+Opções: --provedor gemini|claude  --modelo <nome>  --pacientes 10  --rpm 12  --sem-juiz  --mock
+Chaves: GEMINI_API_KEY para o Gemini, ANTHROPIC_API_KEY para o Claude.`);
   process.exit(0);
 }
 
 const MOCK = !!args.mock;
+const PROVIDER = args.provedor === 'claude' ? 'claude' : 'gemini';
 const RPM = Number(args.rpm) || 12;
 
 // gemini.js reads the key from localStorage; Node has none, so give it one.
@@ -64,14 +66,33 @@ async function writeJSON(path, value){
 // --- Gemini with throttle and retries ----------------------------------------------------
 async function makeGenerate(codeDir){
   if(MOCK) return mockGenerate;
-  const key = process.env.GEMINI_API_KEY;
-  if(!key){
-    console.error('Defina a chave antes de rodar. No Windows (cmd):  set GEMINI_API_KEY=sua-chave');
-    console.error('No PowerShell:  $env:GEMINI_API_KEY="sua-chave"   No Mac/Linux:  export GEMINI_API_KEY=sua-chave');
-    process.exit(1);
+  let call, model;
+  if(PROVIDER === 'claude'){
+    const key = process.env.ANTHROPIC_API_KEY;
+    if(!key){
+      console.error('Defina a chave do Claude antes de rodar. No Windows (cmd):  set ANTHROPIC_API_KEY=sua-chave');
+      console.error('No PowerShell:  $env:ANTHROPIC_API_KEY="sua-chave"   No Mac/Linux:  export ANTHROPIC_API_KEY=sua-chave');
+      process.exit(1);
+    }
+    const claude = await import(pathToFileURL(join(ROOT, 'claude.js')).href);
+    model = typeof args.modelo === 'string' ? args.modelo : claude.CLAUDE_DEFAULT_MODEL;
+    call = body => claude.generateContentClaude(body, { apiKey: key, model });
+  } else {
+    const key = process.env.GEMINI_API_KEY;
+    if(!key){
+      console.error('Defina a chave antes de rodar. No Windows (cmd):  set GEMINI_API_KEY=sua-chave');
+      console.error('No PowerShell:  $env:GEMINI_API_KEY="sua-chave"   No Mac/Linux:  export GEMINI_API_KEY=sua-chave');
+      console.error('Ou rode com o Claude:  --provedor claude  (com ANTHROPIC_API_KEY definida)');
+      process.exit(1);
+    }
+    globalThis.localStorage.setItem('geminiApiKey', key);
+    // Always the evaluation's own client (this folder's gemini.js), pinned to one
+    // model: the version under test changes prompts, never the model.
+    const gemini = await import(pathToFileURL(join(ROOT, 'gemini.js')).href);
+    model = typeof args.modelo === 'string' ? args.modelo : gemini.GEMINI_MODEL;
+    call = body => gemini.generateContentWith(model, body);
   }
-  globalThis.localStorage.setItem('geminiApiKey', key);
-  const { generateContent } = await import(pathToFileURL(join(codeDir, 'gemini.js')).href);
+  log(`Modelo: ${PROVIDER} / ${model} (fixo durante todo o teste)`);
   let last = 0;
   const gap = 60000 / RPM;
   return async function generate(body){
@@ -79,8 +100,9 @@ async function makeGenerate(codeDir){
       const wait = last + gap - Date.now();
       if(wait > 0) await sleep(wait);
       last = Date.now();
-      try { return await generateContent(body); }
+      try { return await call(body); }
       catch(err){
+        if(isDailyQuota(err)) throw new QuotaStop(err);
         const retriable = err.status === 429 || err.status >= 500 || err.overloaded;
         if(!retriable || attempt >= 5) throw err;
         const pause = [5, 15, 30, 60, 90][attempt] * 1000;
@@ -89,6 +111,16 @@ async function makeGenerate(codeDir){
       }
     }
   };
+}
+
+// A spent daily quota: stop cleanly, keep what was done, resume next time.
+class QuotaStop extends Error {
+  constructor(cause){ super('cota diária esgotada'); this.cause = cause; }
+}
+function isDailyQuota(err){
+  if(err.dailyQuota || err.noCredit) return true;
+  const wait = /retry in (?:(\d+)h)?(?:(\d+)m)?/i.exec(err.message || '');
+  return !!(wait && (Number(wait[1] || 0) * 60 + Number(wait[2] || 0)) >= 10);
 }
 
 // --- Judge (fixed, independent of the version under test) ----------------------------------
@@ -141,7 +173,7 @@ async function judge(generate, turns){
 }
 
 async function embed(texts){
-  if(MOCK || !process.env.GEMINI_API_KEY) return null;
+  if(MOCK || PROVIDER !== 'gemini' || !process.env.GEMINI_API_KEY) return null;
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:batchEmbedContents?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -165,7 +197,13 @@ async function runVersion(){
 
   log(`Versão "${versao}" com o código de ${codeDir}`);
   log(`${patients.length} pacientes × ${ROTEIRO.length} falas. ${MOCK ? 'Gemini simulado.' : `Até ${RPM} chamadas por minuto.`}\n`);
-  await writeJSON(join(out, 'info.json'), { versao, codigo: codeDir, roteiro: ROTEIRO_VERSAO, iniciado: new Date().toISOString(), mock: MOCK });
+  const info = await readJSON(join(out, 'info.json'));
+  // A resumed run must keep the provider it started with, or the results mix two models.
+  if(info && !MOCK && info.provedor && info.provedor !== PROVIDER){
+    console.error(`A versão "${versao}" começou com ${info.provedor}. Continue com --provedor ${info.provedor}, ou use outro nome de versão.`);
+    process.exit(1);
+  }
+  await writeJSON(join(out, 'info.json'), { versao, codigo: codeDir, roteiro: ROTEIRO_VERSAO, provedor: MOCK ? 'mock' : PROVIDER, iniciado: (info && info.iniciado) || new Date().toISOString() });
 
   for(const base of patients){
     const transcriptPath = join(out, 'transcricoes', `${base.id}.json`);
@@ -311,7 +349,7 @@ async function compare(){
   const reports = [];
   for(const v of names){
     const r = await readJSON(join(RESULTS, v, 'relatorio.json'));
-    if(!r){ console.error(`A versão "${v}" ainda não foi rodada.`); process.exit(1); }
+    if(!r){ console.error(`A versão "${v}" ainda não terminou. Rode "npm run avaliar -- --versao ${v}${v === 'base' ? ' --codigo avaliacao/linha-de-base' : ''}" até aparecer "Pronto".`); process.exit(1); }
     reports.push(r);
   }
   const out = join(RESULTS, `comparacao-${names.join('-vs-')}`);
@@ -367,5 +405,16 @@ function mockLife(){
     pontoCego: 'Não percebe que evita conflitos.' };
 }
 
-if(args.comparar) await compare();
-else await runVersion();
+try {
+  if(args.comparar) await compare();
+  else await runVersion();
+} catch(err){
+  if(!(err instanceof QuotaStop)) throw err;
+  console.error(`
+${PROVIDER === 'claude'
+  ? 'Os créditos da API do Claude acabaram. O que já foi feito está salvo: adicione\ncréditos em https://platform.claude.com e rode o mesmo comando de novo.'
+  : 'A cota diária do Gemini acabou. O que já foi feito está salvo: rode o mesmo\ncomando de novo depois que a cota renovar (meia-noite no horário do Pacífico,\n5h da manhã em Brasília) e o teste continua de onde parou.\n\nOu rode agora com o Claude, numa versão com outro nome:  --provedor claude'}
+
+Detalhe: ${String(err.cause && err.cause.message || '').split('\n')[0].slice(0, 200)}`);
+  process.exit(2);
+}
