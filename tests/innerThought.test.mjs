@@ -97,3 +97,11 @@ test('runTurn keeps the plan in the history entry, never in the text sent back',
 test('countWords counts accented words', () => {
   assert.equal(countWords('Não sei, é difícil.'), 4);
 });
+
+test('a cut-off preparation answer is asked for once more', async () => {
+  const { generateLife } = await import('../sessionEngine.js');
+  const answers = [wrap('{"teoriaLeiga": "é cans'), wrap({ teoriaLeiga: 'é cansaço' })];
+  const life = await generateLife(async () => answers.shift(), patient());
+  assert.equal(life.teoriaLeiga, 'é cansaço');
+  await assert.rejects(generateLife(async () => wrap('{"x'), patient()), /incompleta/);
+});

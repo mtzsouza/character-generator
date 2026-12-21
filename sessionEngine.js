@@ -180,32 +180,37 @@ export async function runTurn(generate, { patient, history, symptomModel, text, 
 
 // --- Case preparation ------------------------------------------------------------------
 
+// A long JSON answer is sometimes cut off or malformed: ask once more before
+// giving up, since preparing a case is a single, cheap step.
+async function generatePreparation(generate, body, check, what){
+  let lastError;
+  for(let attempt = 0; attempt < 2; attempt++){
+    const text = responseText(await generate(body));
+    if(!text){ lastError = new Error(`O modelo não retornou ${what}.`); continue; }
+    let parsed;
+    try { parsed = JSON.parse(text); } catch(e){ lastError = new Error(`A resposta do modelo para ${what} veio incompleta (JSON inválido).`); continue; }
+    const problem = check(parsed);
+    if(!problem) return parsed;
+    lastError = new Error(problem);
+  }
+  throw lastError;
+}
+
 export async function generateStories(generate, patient){
-  const data = await generate({
+  const parsed = await generatePreparation(generate, {
     contents: [{ parts: [{ text: buildStoriesPrompt(patient, patient.personalitySummary, patient.functionalSummary) }] }],
     generationConfig: { responseMimeType: 'application/json', responseSchema: STORIES_RESPONSE_SCHEMA }
-  });
-  const text = responseText(data);
-  if(!text) throw new Error('O Gemini não retornou conteúdo.');
-  let parsed;
-  try { parsed = JSON.parse(text); } catch(e){ throw new Error('Resposta do Gemini não é um JSON válido.'); }
-  if(!parsed || !Array.isArray(parsed.stories) || !parsed.stories.length) throw new Error('Resposta do Gemini sem histórias válidas.');
+  }, p => (p && Array.isArray(p.stories) && p.stories.length ? null : 'Resposta do modelo sem histórias válidas.'), 'as histórias do paciente');
   return parsed.stories;
 }
 
 // Present-life layer (prompts/lifePrompt.js). Needs the stories, so the life
 // stays coherent with the biography.
 export async function generateLife(generate, patient){
-  const data = await generate({
+  return generatePreparation(generate, {
     contents: [{ parts: [{ text: buildLifePrompt(patient) }] }],
     generationConfig: { responseMimeType: 'application/json', responseSchema: LIFE_RESPONSE_SCHEMA }
-  });
-  const text = responseText(data);
-  if(!text) throw new Error('O Gemini não retornou a vida atual do paciente.');
-  let life;
-  try { life = JSON.parse(text); } catch(e){ throw new Error('Resposta do Gemini não é um JSON válido.'); }
-  if(!life || typeof life.teoriaLeiga !== 'string') throw new Error('Vida atual do paciente incompleta.');
-  return life;
+  }, p => (p && typeof p.teoriaLeiga === 'string' ? null : 'Vida atual do paciente incompleta.'), 'a vida atual do paciente');
 }
 
 // --- Moving the case to the next session ----------------------------------------------------

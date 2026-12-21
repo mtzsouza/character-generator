@@ -11,7 +11,9 @@
 
 export const CLAUDE_DEFAULT_MODEL = 'claude-haiku-5-5';
 const ENDPOINT = 'https://api.anthropic.com/v1/messages';
-const MAX_TOKENS = 8000;
+// The present-life JSON of a patient can pass 5k tokens; a cut-off answer is
+// unreadable JSON, so leave plenty of room.
+const MAX_TOKENS = 16000;
 
 // Gemini schemas use OpenAPI-style upper-case types; JSON Schema wants lower
 // case, and structured outputs want closed objects.
