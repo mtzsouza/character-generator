@@ -79,29 +79,43 @@ export function embeddingSimilarity(vectorsByPatient){
   return { mean: perLine.length ? perLine.reduce((x, y) => x + y, 0) / perLine.length : 0, perLine };
 }
 
-// Shares of the judge's labels across all answers.
+// Shares of the judge's labels across all answers. A label the judge of that
+// run did not have yet comes back as null, not as zero.
 export function judgeSummary(judgements){
   const all = judgements.flat().filter(Boolean);
-  const share = pred => all.length ? all.filter(pred).length / all.length : 0;
+  const share = (key, pred) => {
+    const known = all.filter(j => key in j);
+    return known.length ? known.filter(pred).length / known.length : null;
+  };
   return {
     respostas: all.length,
-    presente: share(j => j.tempo === 'presente'),
-    passado: share(j => j.tempo === 'passado'),
-    misto: share(j => j.tempo === 'misto'),
-    semReferencia: share(j => j.tempo === 'sem_referencia'),
-    explicaPeloPassado: share(j => j.explicaPeloPassado),
-    fatoConcretoAtual: share(j => j.fatoConcretoAtual),
-    linguagemPsicologizada: share(j => j.linguagemPsicologizada),
-    respondeuOutraCoisa: share(j => j.respondeuOutraCoisa)
+    presente: share('tempo', j => j.tempo === 'presente'),
+    passado: share('tempo', j => j.tempo === 'passado'),
+    misto: share('tempo', j => j.tempo === 'misto'),
+    semReferencia: share('tempo', j => j.tempo === 'sem_referencia'),
+    explicaPeloPassado: share('explicaPeloPassado', j => j.explicaPeloPassado),
+    fatoConcretoAtual: share('fatoConcretoAtual', j => j.fatoConcretoAtual),
+    linguagemPsicologizada: share('linguagemPsicologizada', j => j.linguagemPsicologizada),
+    respondeuOutraCoisa: share('respondeuOutraCoisa', j => j.respondeuOutraCoisa),
+    esquivouPerguntaDireta: share('esquivouPerguntaDireta', j => j.esquivouPerguntaDireta),
+    ligouPassadoAoPresente: share('ligouPassadoAoPresente', j => j.ligouPassadoAoPresente)
   };
 }
 
 export function lengthStats(answersByPatient){
-  const perPatient = Object.values(answersByPatient).map(list => {
+  const per = Object.values(answersByPatient).map(list => {
     const lens = list.map(t => words(t).length);
-    return lens.length ? lens.reduce((a, b) => a + b, 0) / lens.length : 0;
+    const m = lens.length ? lens.reduce((a, b) => a + b, 0) / lens.length : 0;
+    const sd = Math.sqrt(lens.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, lens.length));
+    return { m, cv: m ? sd / m : 0, short: lens.filter(n => n < 15).length, n: lens.length };
   });
-  const mean = perPatient.length ? perPatient.reduce((a, b) => a + b, 0) / perPatient.length : 0;
-  const sd = Math.sqrt(perPatient.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, perPatient.length));
-  return { mediaPalavras: mean, desvioEntrePacientes: sd };
+  const mean = per.length ? per.reduce((a, p) => a + p.m, 0) / per.length : 0;
+  const sd = Math.sqrt(per.reduce((a, p) => a + (p.m - mean) ** 2, 0) / Math.max(1, per.length));
+  const total = per.reduce((a, p) => a + p.n, 0);
+  return {
+    mediaPalavras: mean,
+    desvioEntrePacientes: sd,
+    variacaoDentroDoPaciente: per.length ? per.reduce((a, p) => a + p.cv, 0) / per.length : 0,
+    respostasCurtas: total ? per.reduce((a, p) => a + p.short, 0) / total : 0
+  };
 }

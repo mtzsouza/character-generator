@@ -36,7 +36,7 @@ if(args.ajuda || args.help){
   npm run avaliar -- --versao <nome>                 roda o teste com o código atual
   npm run avaliar -- --versao base --codigo avaliacao/linha-de-base
   npm run avaliar -- --comparar base,nova            compara duas versões já rodadas
-Opções: --provedor gemini|claude  --modelo <nome>  --pacientes 10  --rpm 12  --sem-juiz  --mock
+Opções: --provedor gemini|claude  --modelo <nome>  --pacientes 10  --rpm 12  --sem-juiz  --rejulgar  --mock
 Chaves: GEMINI_API_KEY para o Gemini, ANTHROPIC_API_KEY para o Claude.`);
   process.exit(0);
 }
@@ -137,9 +137,11 @@ const JUDGE_SCHEMA = {
           explicaPeloPassado: { type: 'BOOLEAN' },
           fatoConcretoAtual: { type: 'BOOLEAN' },
           linguagemPsicologizada: { type: 'BOOLEAN' },
-          respondeuOutraCoisa: { type: 'BOOLEAN' }
+          respondeuOutraCoisa: { type: 'BOOLEAN' },
+          esquivouPerguntaDireta: { type: 'BOOLEAN' },
+          ligouPassadoAoPresente: { type: 'BOOLEAN' }
         },
-        required: ['indice', 'tempo', 'explicaPeloPassado', 'fatoConcretoAtual', 'linguagemPsicologizada', 'respondeuOutraCoisa']
+        required: ['indice', 'tempo', 'explicaPeloPassado', 'fatoConcretoAtual', 'linguagemPsicologizada', 'respondeuOutraCoisa', 'esquivouPerguntaDireta', 'ligouPassadoAoPresente']
       }
     }
   },
@@ -155,6 +157,8 @@ function judgePrompt(turns){
 - "fatoConcretoAtual": true se a resposta traz pelo menos um fato específico da vida atual (um nome, um horário, um lugar, algo que aconteceu nesta semana).
 - "linguagemPsicologizada": true se o paciente fala como quem já leu psicologia: termos como gatilho, padrão, autoestima, trauma, ansiedade como rótulo, "eu sei que isso vem de...", autoanálise elaborada.
 - "respondeuOutraCoisa": true se o paciente não respondeu ao que foi perguntado (desviou, entendeu outra coisa, mudou de assunto).
+- "esquivouPerguntaDireta": true se o psicólogo fez uma pergunta direta e o paciente se recusou ou fugiu dela sem responder (ex.: "não gosto de falar disso", "por que você pergunta?", "posso deixar pra depois?").
+- "ligouPassadoAoPresente": true se o paciente relaciona algo do passado com o que vive ou como reage hoje (ex.: "minha mãe também era assim", "desde pequena eu faço isso").
 
 Seja literal e consistente. Responda com um item por resposta, usando o mesmo índice.
 
@@ -236,6 +240,11 @@ async function runVersion(){
     process.stdout.write('\n');
   }
 
+  if(args.rejulgar){
+    const { rm } = await import('node:fs/promises');
+    await rm(join(out, 'juiz'), { recursive: true, force: true });
+    log('Reavaliando as respostas com o juiz atual.');
+  }
   if(!args['sem-juiz']){
     for(const base of patients){
       const judgePath = join(out, 'juiz', `${base.id}.json`);
@@ -295,7 +304,7 @@ async function buildReport(versao){
   return report;
 }
 
-const pct = x => `${Math.round((x || 0) * 100)}%`;
+const pct = x => (x == null ? '-' : `${Math.round(x * 100)}%`);
 const num = (x, d = 2) => (x == null ? '-' : x.toFixed(d));
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -306,10 +315,14 @@ const METRICS = [
   ['Traz fato concreto da vida atual', r => r.juiz.fatoConcretoAtual, pct, 'maior é melhor'],
   ['Fala como quem leu psicologia', r => r.juiz.linguagemPsicologizada, pct, 'menor é melhor'],
   ['Não respondeu ao que foi perguntado', r => r.juiz.respondeuOutraCoisa, pct, 'esperado: algum, não zero'],
+  ['Fugiu de uma pergunta direta', r => r.juiz.esquivouPerguntaDireta, pct, 'esperado: pouco, não zero'],
+  ['Ligou passado e presente', r => r.juiz.ligouPassadoAoPresente, pct, 'esperado: algum, conforme o insight'],
   ['Semelhança de palavras entre pacientes', r => r.similaridadeLexical.mean, x => num(x, 3), 'menor é melhor'],
   ['Semelhança de sentido entre pacientes', r => r.similaridadeSemantica && r.similaridadeSemantica.mean, x => num(x, 3), 'menor é melhor'],
   ['Palavras por resposta (média)', r => r.tamanho.mediaPalavras, x => num(x, 0), ''],
-  ['Variação de tamanho entre pacientes', r => r.tamanho.desvioEntrePacientes, x => num(x, 1), 'maior é melhor']
+  ['Variação de tamanho entre pacientes', r => r.tamanho.desvioEntrePacientes, x => num(x, 1), 'maior é melhor'],
+  ['Variação de tamanho no mesmo paciente', r => r.tamanho.variacaoDentroDoPaciente, x => num(x, 2), 'maior é melhor (coeficiente de variação)'],
+  ['Respostas com menos de 15 palavras', r => r.tamanho.respostasCurtas, pct, 'esperado: algumas']
 ];
 
 function reportHtml(reports, transcripts){

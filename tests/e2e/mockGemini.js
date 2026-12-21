@@ -28,7 +28,9 @@ export async function mockGemini(context){
         saude: 'Dorme mal, muito café.', situacoesEmAberto: [{ titulo: 'Exame', detalhe: 'Precisa marcar cardiologista.', comoVe: 'Vai deixando.' }],
         incidentesRecentes: ['Queimou a mão no fogão'], teoriaLeiga: 'Acha que é cansaço do trabalho.',
         motivoDaBusca: 'O médico do posto mandou.', expectativa: 'Dormir melhor.', assuntosQueEvita: ['o pai'],
-        pontoCego: 'Faz tudo sozinha para evitar conflito.'
+        pontoCego: 'Faz tudo sozinha para evitar conflito.',
+        conceituacao: { crencaCentral: 'Eu não dou conta sozinha', origem: 'Cuidou dos irmãos aos nove anos.', regras: ['Se eu pedir ajuda, vão ver que sou fraca'],
+          estrategias: ['Faz tudo sozinha'], pensamentosAutomaticos: ['Vou falhar de novo'], comoApareceHoje: ['Não pede ajuda em casa'] }
       };
     } else if(text.includes('extrai o que o paciente leva')){
       kind = 'summary';

@@ -136,6 +136,9 @@ test('a case continues across sessions', async ({ page, context }) => {
   expect(firstPrompt).toContain('SUA VIDA AGORA');
   expect(firstPrompt).toContain('Acha que é cansaço do trabalho.');
   expect(firstPrompt).not.toContain('Faz tudo sozinha para evitar conflito.');
+  expect(firstPrompt).toContain('Eu não dou conta sozinha');
+  expect(firstPrompt).toContain('SEU JEITO DE FALAR');
+  expect(firstPrompt).toMatch(/PARA ESTA RESPOSTA:\n- Cerca de \d+ palavras/);
 
   // Scales: the patient fills them in.
   await chat.getByRole('button', { name: 'Escalas' }).click();

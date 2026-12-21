@@ -2,6 +2,7 @@
 // Runs deferred after DOM parsing
 
 import { generateStories, generateLife } from './sessionEngine.js';
+import { speechProfile, LENGTH_LEVELS, ANSWER_MODES } from './patientDesign.js';
 import { buildSessionPatient, personalityDomainSummary as profileDomainSummary, personalityDomainScores as profileDomainScores, functionalSummary as profileFunctionalSummary } from './patientProfile.js';
 import { OPENING_MODES, RAPPORT_INITIAL } from './prompts/chatPrompt.js';
 import { getSessionMinutes, setSessionMinutes, clampSessionMinutes } from './settings.js';
@@ -529,7 +530,18 @@ let currentProfileCharacter = null;
 const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // Teacher's view of the present-life layer, including the answer key.
-function lifeSectionHtml(life){
+function speechHtml(ch){
+  const sp = speechProfile(ch);
+  const level = LENGTH_LEVELS.find(l => l.key === sp.length);
+  return `<h3>Jeito de falar (sorteado)</h3><dl class="life-list">
+    <div class="life-row"><dt>Tamanho das falas</dt><dd>${level.label} (${level.min} a ${level.max} palavras)</dd></div>
+    <div class="life-row"><dt>Organização da fala</dt><dd>${Math.round(sp.coherence * 100)}%</dd></div>
+    <div class="life-row"><dt>Jeitos de responder</dt><dd>${sp.modes.map(k => ANSWER_MODES[k].label).join('; ')}</dd></div>
+    <div class="life-row"><dt>Palavras frequentes</dt><dd>${sp.tics.join(', ')}</dd></div>
+  </dl>`;
+}
+
+function lifeSectionHtml(life, ch){
   const people = list => (list || []).map(p => `${escapeHtml(p.nome)} (${escapeHtml(p.relacao)}${p.idade ? `, ${p.idade}` : ''}): ${escapeHtml(p.comoEsta)}`).join('<br>');
   const row = (label, value) => value ? `<div class="life-row"><dt>${label}</dt><dd>${value}</dd></div>` : '';
   return `<section class="profile-section life-section"><h3>Vida atual</h3><dl class="life-list">
@@ -546,7 +558,14 @@ function lifeSectionHtml(life){
     ${row('Expectativa', escapeHtml(life.expectativa))}
     ${row('Evita falar de', (life.assuntosQueEvita || []).map(escapeHtml).join('; '))}
     ${row('Ponto cego (gabarito)', escapeHtml(life.pontoCego))}
-  </dl></section>`;
+  </dl>${life.conceituacao ? `<h3>Conceituação cognitiva (gabarito)</h3><dl class="life-list">
+    ${row('Crença central', escapeHtml(life.conceituacao.crencaCentral))}
+    ${row('Origem', escapeHtml(life.conceituacao.origem))}
+    ${row('Regras', (life.conceituacao.regras || []).map(escapeHtml).join('<br>'))}
+    ${row('Estratégias', (life.conceituacao.estrategias || []).map(escapeHtml).join('<br>'))}
+    ${row('Pensamentos automáticos', (life.conceituacao.pensamentosAutomaticos || []).map(escapeHtml).join('<br>'))}
+    ${row('Onde aparece hoje', (life.conceituacao.comoApareceHoje || []).map(escapeHtml).join('<br>'))}
+  </dl>` : ''}${speechHtml(ch)}</section>`;
 }
 
 function showProfile(ch){
@@ -591,7 +610,7 @@ function showProfile(ch){
     html += '<p class="small">Clique no ícone ao lado do ID do personagem para gerar histórias com o Gemini.</p>';
   }
   html += '</section>';
-  if(ch.life) html += lifeSectionHtml(ch.life);
+  if(ch.life) html += lifeSectionHtml(ch.life, ch);
   profileDiv.innerHTML = html;
   profileModal.hidden = false;
   document.body.classList.add('modal-open');

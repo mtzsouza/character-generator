@@ -111,6 +111,38 @@ never reaches the patient prompt. The patient prompt tells the patient to talk
 mostly about the present, to go to the past only when asked or cued, and to
 sometimes answer something else, minimise or agree to please.
 
+## What makes each patient different
+
+The first evaluation on Claude showed that personality numbers alone do not
+change how the model talks: every patient answered in about 60 well-formed
+words, with the same stock phrases ("foi uma semana corrida" in 7 of 10). So
+the differences are now drawn outside the model (`patientDesign.js`), per
+patient and per turn:
+
+- **Speech profile:** typical answer length (from very short to long and
+  rambling, driven by communication style and extraversion), register from
+  education, coherence from cognitive functioning, three habitual ways of
+  answering (minimising, answering with facts, drifting, agreeing to please,
+  answering a different question, intellectualising, joking...) and two
+  verbal tics. The ways of answering are phenomena seen in real session
+  transcripts, rewritten with invented examples.
+- **Turn directive:** each answer gets its own target length and, sometimes,
+  one of the patient's habitual ways of answering, so the same patient varies
+  from one answer to the next.
+- **Biography theme and core belief:** a formative theme (early
+  responsibility, critical parent, poverty and shame, migration...) and one of
+  Beck's core-belief families (helplessness, unlovability, worthlessness) are
+  drawn, so hidden cores stop converging on the same cliché.
+
+The present-life layer now carries a hidden **cognitive conceptualisation**:
+core belief, its origin in the biography, rules, protective strategies,
+typical automatic thoughts and where it shows today. The patient lives it
+without naming it. The past is not where the patient goes on their own, but it
+is alive: asked about it, the patient answers with real memories (gated by
+trust), sometimes a present event brings an old one up in passing, and how far
+the patient links past and present depends on insight. Supervision uses the
+conceptualisation as the answer key for the student's diagram.
+
 ## Follow-up across sessions
 
 When a session is over, **Próxima sessão** moves the case on by one week, two
@@ -184,6 +216,10 @@ The model is pinned for the whole run (no fallback model), so a comparison never
 mixes two models. When the daily quota or the credits run out, the run stops
 with a message and resumes where it stopped next time.
 
+`--rejulgar` re-labels an existing run with the current judge (new labels:
+fled a direct question, linked past and present) without redoing the
+conversations.
+
 The comparison writes a side-by-side report and a blind reading pack (each
 transcript under a random code, the key in a separate file). About 400 calls per
 version; with the default limit of 12 calls per minute it takes around 35
@@ -244,6 +280,7 @@ The end-to-end tests mock Gemini, so they need no API key and spend no quota.
 - `patientProfile.js` - builds the session patient from a character
 - `prompts/lifePrompt.js`, `prompts/casePrompt.js` - present life; session summary and interval narrative
 - `data/lifeEvents.js` - life events catalogue
+- `patientDesign.js` - speech profile, turn directive, biography theme and core-belief family
 - `avaliacao/` - fixed evaluation
 - `claude.js` - Claude (Anthropic API) behind the same interface as `gemini.js`
 - `scripts/dev-server.mjs` - local development server

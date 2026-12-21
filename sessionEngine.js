@@ -17,6 +17,7 @@ import { buildStoriesPrompt, STORIES_RESPONSE_SCHEMA } from './prompts/storyProm
 import { buildLifePrompt, LIFE_RESPONSE_SCHEMA } from './prompts/lifePrompt.js';
 import { buildSessionSummaryPrompt, SESSION_SUMMARY_SCHEMA, buildIntervalPrompt, INTERVAL_SCHEMA } from './prompts/casePrompt.js';
 import { advanceCase, scoreMeasures, mulberry32, seedFrom } from './caseEngine.js';
+import { speechProfile, turnDirective } from './patientDesign.js';
 import { createNetwork, advance, interventionInputs, snapshot } from './symptomNetwork.js';
 
 export const CONTEXT_TURNS = 6;
@@ -95,7 +96,9 @@ export async function generatePatientReply(generate, { patient, history, rapport
     rapport,
     insight,
     symptoms && symptoms.activations,
-    responseLengthGuidance(insight, neuroticism)
+    // Patients from before the speech profile keep the old length hint.
+    patient.life ? '' : responseLengthGuidance(insight, neuroticism),
+    patient.life ? turnDirective(patient, speechProfile(patient), { sessionNumber: patient.sessionNumber || 1, exchange }).text : ''
   );
   const request = {
     systemInstruction: { parts: [{ text: system }] },

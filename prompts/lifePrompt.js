@@ -7,8 +7,16 @@
 // mostly about this week, and explain their suffering with present, external
 // or bodily causes ("é cansaço", "é o coração", "é falta de vontade").
 //
+// `conceituacao` is the hidden cognitive conceptualisation (Beck): a core
+// belief formed in the past, the rules and protective strategies that carry
+// it into the present, typical automatic thoughts and where it shows today.
+// The patient lives it without naming it; supervision uses it as answer key
+// for the student's diagram.
+//
 // `pontoCego` is what the patient does not see about themselves. It is answer
 // key for supervision and never reaches the patient prompt.
+
+import { caseDesign, BELIEF_CATEGORIES } from '../patientDesign.js';
 
 export const LIFE_RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -51,9 +59,21 @@ export const LIFE_RESPONSE_SCHEMA = {
     motivoDaBusca: { type: 'STRING' },
     expectativa: { type: 'STRING' },
     assuntosQueEvita: { type: 'ARRAY', items: { type: 'STRING' } },
-    pontoCego: { type: 'STRING' }
+    pontoCego: { type: 'STRING' },
+    conceituacao: {
+      type: 'OBJECT',
+      properties: {
+        crencaCentral: { type: 'STRING' },
+        origem: { type: 'STRING' },
+        regras: { type: 'ARRAY', items: { type: 'STRING' } },
+        estrategias: { type: 'ARRAY', items: { type: 'STRING' } },
+        pensamentosAutomaticos: { type: 'ARRAY', items: { type: 'STRING' } },
+        comoApareceHoje: { type: 'ARRAY', items: { type: 'STRING' } }
+      },
+      required: ['crencaCentral', 'origem', 'regras', 'estrategias', 'pensamentosAutomaticos', 'comoApareceHoje']
+    }
   },
-  required: ['casa', 'rotina', 'trabalho', 'dinheiro', 'saude', 'situacoesEmAberto', 'incidentesRecentes', 'teoriaLeiga', 'motivoDaBusca', 'expectativa', 'assuntosQueEvita', 'pontoCego']
+  required: ['conceituacao', 'casa', 'rotina', 'trabalho', 'dinheiro', 'saude', 'situacoesEmAberto', 'incidentesRecentes', 'teoriaLeiga', 'motivoDaBusca', 'expectativa', 'assuntosQueEvita', 'pontoCego']
 };
 
 function storyDigest(stories){
@@ -62,6 +82,7 @@ function storyDigest(stories){
 }
 
 export function buildLifePrompt(patient){
+  const design = caseDesign(patient);
   const insight = typeof patient.insight_level === 'number' ? patient.insight_level : 0.5;
   const theoryHint = insight < 0.35
     ? 'Insight baixo: a explicação dele é concreta e de fora para dentro (o corpo, o trabalho, o cansaço, uma pessoa, falta de força de vontade, "é o jeito que a vida é"). Ele não liga o que sente ao próprio jeito de ser nem à infância.'
@@ -98,6 +119,14 @@ Crie, em português do Brasil, com detalhes específicos e verossímeis para a c
 - "expectativa": o que ele espera da terapia (pode ser vago, irrealista, ou "não sei").
 - "assuntosQueEvita": 1 a 3 assuntos que ele desvia quando chegam perto.
 - "pontoCego": o que está acontecendo com ele e que ele NÃO percebe, coerente com a personalidade, a funcionalidade e a biografia. É o gabarito do supervisor, nunca dito pelo paciente.
+- "conceituacao": a conceituação cognitiva (modelo de Beck) desta pessoa, que liga a biografia à vida atual. Tema formativo sorteado: "${design.theme}". Família da crença central: ${BELIEF_CATEGORIES[design.belief]}.
+  • "crencaCentral": a crença sobre si (pode incluir os outros ou o mundo), em primeira pessoa e palavras simples (ex.: "eu não dou conta sozinha").
+  • "origem": as experiências concretas da biografia que a formaram, em 2 ou 3 frases.
+  • "regras": 2 ou 3 regras ou pressupostos que protegem da crença ("se eu..., então..."; "eu tenho que...").
+  • "estrategias": 2 ou 3 comportamentos que a pessoa usa para se proteger e acha que são só o jeito dela.
+  • "pensamentosAutomaticos": 3 pensamentos que passam pela cabeça na hora, como ela pensaria, quando a crença é ativada.
+  • "comoApareceHoje": 2 ou 3 situações da vida atual (das que você criou acima) em que esse padrão aparece.
+  O passado não explica tudo: a conceituação convive com causas do presente (trabalho, corpo, dinheiro, pessoas) que também pesam.
 
 Funcionalidade baixa numa área precisa aparecer na vida (ex.: relações baixas, pouca gente por perto; autocuidado baixo, sono e comida desorganizados). Evite clichês de novela e tragédias em série: a maior parte da vida é comum.`;
 }
