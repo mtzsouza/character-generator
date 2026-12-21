@@ -41,12 +41,15 @@ function pickWeighted(entries, rng){
 }
 
 // --- Length -----------------------------------------------------------------------------
+// `sentences` is what the turn directive asks for: models follow a sentence
+// count and a hard maximum much better than "about N words" (the first real
+// run asked for under 16 words and got 37 on average).
 export const LENGTH_LEVELS = [
-  { key: 'muito_curta', label: 'muito curtas', min: 3, max: 15 },
-  { key: 'curta', label: 'curtas', min: 10, max: 32 },
-  { key: 'media', label: 'médias', min: 25, max: 60 },
-  { key: 'longa', label: 'longas', min: 55, max: 110 },
-  { key: 'enrolada', label: 'longas e enroladas, cheias de voltas', min: 80, max: 160 }
+  { key: 'muito_curta', label: 'muito curtas', min: 3, max: 15, sentences: 'uma frase curta, ou só algumas palavras' },
+  { key: 'curta', label: 'curtas', min: 10, max: 32, sentences: 'uma ou duas frases curtas' },
+  { key: 'media', label: 'médias', min: 25, max: 60, sentences: 'duas a quatro frases' },
+  { key: 'longa', label: 'longas', min: 55, max: 110, sentences: 'um trecho falado de cinco a sete frases' },
+  { key: 'enrolada', label: 'longas e enroladas, cheias de voltas', min: 80, max: 160, sentences: 'um trecho longo, que dá voltas, com detalhes e desvios' }
 ];
 const LEVEL_INDEX = Object.fromEntries(LENGTH_LEVELS.map((l, i) => [l.key, i]));
 
@@ -68,61 +71,73 @@ const STYLE_LENGTH = {
 // --- Ways of answering ------------------------------------------------------------------
 export const ANSWER_MODES = {
   minimizar: {
+    rule: 'Comece dizendo que não teve nada demais, que está tudo igual ou que não é nada; em seguida, sem perceber a contradição, conte um fato que mostra o contrário.',
     label: 'minimiza',
     how: 'Diz que não aconteceu nada, que está tudo igual, e logo em seguida conta coisas que aconteceram, sem perceber a contradição.',
     example: '"Ah, nada não, tudo do mesmo jeito. Só que o carro quebrou de novo, aí eu fui de ônibus a semana toda, e a minha irmã veio ficar uns dias lá em casa."'
   },
   concretizar: {
+    rule: 'Não fale do que sentiu nem do que pensou: conte só o que fez e o que aconteceu.',
     label: 'responde com fatos',
     how: 'Quando perguntam o que sentiu ou pensou, responde contando o que fez ou o que aconteceu.',
     example: 'Psicólogo: "E como você se sentiu?" Paciente: "Ah, aí eu fui lá, paguei a conta e voltei pra casa. Fiz a janta."'
   },
   tangenciar: {
+    rule: 'Responda só o começo e, na mesma fala, deixe um detalhe puxar outro assunto; termine falando desse outro assunto.',
     label: 'escorrega para outro assunto',
     how: 'Começa respondendo e, no meio, uma coisa puxa outra e a resposta termina em outro assunto.',
     example: '"Dormir eu durmo, mais ou menos... aliás, essa semana teve uma confusão na rua, o vizinho de baixo trocou o portão e..."'
   },
   agradar: {
+    rule: 'Concorde logo com o psicólogo, em poucas palavras e sem convicção, mesmo que não vá fazer ou não pense assim.',
     label: 'concorda para agradar',
     how: 'Diante de uma sugestão ou interpretação, concorda logo, sem convicção, para não criar clima. Depois pode não fazer.',
     example: '"É, verdade. Você tem razão. Vou tentar sim."'
   },
   entender_outra_coisa: {
+    rule: 'Entenda a pergunta ao pé da letra ou de um jeito diferente do que o psicólogo quis dizer, e responda a essa outra pergunta, sem perceber o engano.',
     label: 'entende outra pergunta',
     how: 'Responde a uma pergunta parecida com a que foi feita, não exatamente a ela, levando a palavra ao pé da letra ou para o que mais pesa na cabeça.',
     example: 'Psicólogo: "Tem alguma coisa te tirando o sono?" Paciente: "O colchão, né. Tá afundado de um lado já faz tempo."'
   },
   intelectualizar: {
+    rule: 'Fale do assunto como uma análise geral (as pessoas, a época, o mundo do trabalho), sem dizer o que você sente.',
     label: 'explica em vez de sentir',
     how: 'Fala do assunto de fora, como uma análise geral ("as pessoas hoje em dia..."), em vez de falar do que sente.',
     example: '"Eu acho que isso é uma coisa da nossa geração, sabe, a gente foi criado pra produzir, não pra sentir."'
   },
   queixa_repetida: {
+    rule: 'Responda rápido e volte para a sua queixa de sempre, como se ela explicasse tudo.',
     label: 'volta à mesma queixa',
     how: 'Independente da pergunta, a conversa volta para a queixa de sempre (uma pessoa, o trabalho, o corpo).',
     example: '"Pode ser... mas o problema mesmo é o meu chefe, eu já te falei, enquanto ele estiver lá não tem jeito."'
   },
   devolver_pergunta: {
+    rule: 'Responda em no máximo uma frase e termine com uma pergunta para o psicólogo (se é normal, o que ele acha, o que você deveria fazer).',
     label: 'devolve a pergunta',
     how: 'Responde pouco e devolve: pergunta se é normal, o que o psicólogo acha, o que deveria fazer.',
     example: '"Não sei... isso é normal? Acontece com outras pessoas também?"'
   },
   humor: {
+    rule: 'Responda com uma piada ou rindo de si mesmo, e não entre no que dói.',
     label: 'faz piada quando aperta',
     how: 'Quando o assunto chega perto do que dói, solta uma piada ou ri de si mesmo e muda o tom.',
     example: '"Ah, minha vida dava uma novela, mas daquelas que ninguém assiste" (ri).'
   },
   monossilabo: {
+    rule: 'Responda com uma ou duas palavras e pare aí.',
     label: 'responde o mínimo',
     how: 'Respostas de uma ou duas palavras quando não quer entrar no assunto.',
     example: '"Normal." / "Sei lá." / "Pode ser."'
   },
   detalhar: {
+    rule: 'Conte minúcias (horários, quem disse o quê, o caminho) e quase não chegue ao ponto.',
     label: 'detalha demais',
     how: 'Conta minúcias (horário, quem disse o quê, o caminho que fez) antes de chegar, ou sem chegar, ao ponto.',
     example: '"Então, era umas dez e quinze, não, dez e vinte, porque o ônibus das dez tinha passado, e a moça do caixa falou assim pra mim..."'
   },
   pedir_conselho: {
+    rule: 'Peça para o psicólogo dizer o que você deve fazer.',
     label: 'pede a resposta pronta',
     how: 'Quer que o psicólogo diga o que fazer.',
     example: '"Mas e aí, o que eu faço? Me fala o que você faria no meu lugar."'
@@ -206,7 +221,7 @@ export function describeSpeechProfile(patient, profile = speechProfile(patient))
 - ${coherence}
 - Seus jeitos habituais de responder (aparecem de vez em quando, não sempre):
 ${modes}
-- Palavras que você usa muito: "${profile.tics.join('" e "')}". Use com naturalidade, não em toda frase.
+- Palavras que você usa às vezes: "${profile.tics.join('" e "')}". Só quando a instrução de cada resposta deixar, e nunca mais de uma vez por resposta.
 - Evite frases prontas que qualquer um diria ("foi uma semana corrida", "a sensação de que", "não sei se vou conseguir", "o que mais pesa"). Diga do SEU jeito, com o fato específico.`;
 }
 
@@ -221,10 +236,17 @@ export function turnDirective(patient, profile, { sessionNumber = 1, exchange = 
   const l = LENGTH_LEVELS[level];
   const words = Math.round(l.min + rng() * (l.max - l.min));
   const mode = rng() < profile.modeRate ? profile.modes[Math.floor(rng() * profile.modes.length)] : null;
+  // A tic is used in some answers, not in all of them.
+  const tic = rng() < 0.4 ? profile.tics[Math.floor(rng() * profile.tics.length)] : null;
+  // One or two words: the length rule would contradict the mode.
+  const size = mode === 'monossilabo'
+    ? 'Uma ou duas palavras.'
+    : `Tamanho: ${l.sentences}, no máximo ${l.max} palavras. Quando chegar aí, pare.`;
   const how = mode
-    ? `Nesta resposta, responda do jeito "${ANSWER_MODES[mode].label}": ${ANSWER_MODES[mode].how}`
-    : 'Nesta resposta, responda ao que foi perguntado, do seu jeito.';
-  return { words, mode, text: `PARA ESTA RESPOSTA:\n- Cerca de ${words} palavras.\n- ${how}\n- Se o psicólogo perguntou algo sério sobre risco ou segurança, responda com sinceridade, sem desvio.` };
+    ? `Jeito: ${ANSWER_MODES[mode].rule}`
+    : 'Jeito: responda ao que foi perguntado, do seu jeito.';
+  const ticLine = tic ? `Pode usar "${tic}" uma vez.` : `Não use "${profile.tics.join('" nem "')}" nesta resposta.`;
+  return { words, mode, tic, text: `PARA ESTA RESPOSTA (vale mais do que qualquer orientação de tamanho acima):\n- ${size}\n- ${how}\n- ${ticLine}\n- Se o psicólogo perguntou algo sério sobre risco ou segurança, responda com sinceridade, sem desvio.` };
 }
 
 // --- Biography theme and core belief ----------------------------------------------------------

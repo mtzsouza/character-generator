@@ -52,7 +52,7 @@ test('the prompt carries the speech profile, the conceptualisation and the past 
   assert.match(t, /eu não dou conta/);
   assert.match(t, /Quando o psicólogo pergunta sobre o passado, você responde de verdade/);
   assert.match(t, /não liga ao que vive hoje/);          // low insight
-  assert.match(t, /PARA ESTA RESPOSTA:\n- Cerca de \d+ palavras/);
+  assert.match(t, /PARA ESTA RESPOSTA[^\n]*\n- (Tamanho: .*no máximo \d+ palavras|Uma ou duas palavras)/);
   assert.doesNotMatch(t, /GABARITO-OCULTO/);
   assert.doesNotMatch(t, /fala como uma pessoa comum fala/);
   const high = buildPatientSystemPrompt(p, resolvePhase(3), null, 50, 0.8, null, '', '');
