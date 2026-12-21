@@ -3,12 +3,12 @@
 
 import { generateContent, responseText, getGeminiApiKey } from './gemini.js';
 import { DEFAULT_SESSION_MINUTES } from './settings.js';
-import { buildPatientSystemPrompt, parsePatientReply, responseLengthGuidance, resolvePhase, resolveSessionPressure, RAPPORT_INITIAL, RAPPORT_MAX, RAPPORT_MIN, normalizeRapportDelta, applyRapportDelta, PATIENT_RESPONSE_SCHEMA } from './prompts/chatPrompt.js';
+import { RAPPORT_INITIAL, RAPPORT_MAX, RAPPORT_MIN } from './prompts/chatPrompt.js';
+import { createSymptomModel, currentSymptomState as symptomStateOf, currentRapport as rapportOf, classifyIntervention as classifyWith, applyClassification, generatePatientReply, modelEntry, CONTEXT_TURNS } from './sessionEngine.js';
 import { buildGuardrailPrompt, GUARDRAIL_RESPONSE_SCHEMA, GUARDRAIL_NOTICES, OVERRIDABLE_CATEGORIES } from './prompts/guardrailPrompt.js';
 import { DIAGRAM_FIELDS, buildDiagramForm } from './diagram.js';
 import { buildReviewPrompt, REVIEW_RESPONSE_SCHEMA } from './prompts/reviewPrompt.js';
-import { buildInterventionPrompt, INTERVENTION_RESPONSE_SCHEMA, NEUTRAL_CLASSIFICATION, sanitizeClassification } from './prompts/interventionPrompt.js';
-import { createNetwork, advance, interventionInputs, snapshot, describeTrajectoryForReview, symptomLabel, SYMPTOM_KEYS } from './symptomNetwork.js';
+import { describeTrajectoryForReview, symptomLabel, SYMPTOM_KEYS } from './symptomNetwork.js';
 
 const params = new URLSearchParams(window.location.search);
 const sessionId = params.get('session') || '';
@@ -535,22 +535,14 @@ let checking = false;
 
 // Hidden symptom network. Sessions opened before facet scores were handed over
 // have no `personality`, so they simply run without it.
-const symptomModel = patient && patient.personality ? createNetwork(patient) : null;
+const symptomModel = createSymptomModel(patient);
 
 function currentSymptomState(){
-  for(let i = history.length - 1; i >= 0; i--){
-    if(history[i].role === 'model' && history[i].symptoms) return history[i].symptoms;
-  }
-  return symptomModel ? symptomModel.state : null;
+  return symptomStateOf(history, symptomModel);
 }
 
 function currentRapport(){
-  for(let i = history.length - 1; i >= 0; i--){
-    if(history[i].role === 'model' && typeof history[i].rapport === 'number'){
-      return history[i].rapport;
-    }
-  }
-  return patient.rapport ?? RAPPORT_INITIAL;
+  return rapportOf(history, patient);
 }
 
 function renderMessages(){
@@ -629,7 +621,7 @@ function showChatError(message){
 
 // How many turns of context the guardrail judge sees, so tone and
 // appropriateness are judged against what the patient just said.
-const GUARDRAIL_CONTEXT_TURNS = 6;
+const GUARDRAIL_CONTEXT_TURNS = CONTEXT_TURNS;
 
 function setChecking(value){
   checking = value;
@@ -683,20 +675,8 @@ async function checkGuardrails(text){
   return verdict;
 }
 
-// Fails open: a classification error counts the turn as neutral, since this
-// only drives the simulation and never protects the patient.
-async function classifyIntervention(text){
-  try {
-    const data = await generateContent({
-      contents: [{ parts: [{ text: buildInterventionPrompt(text, history.slice(-GUARDRAIL_CONTEXT_TURNS)) }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: INTERVENTION_RESPONSE_SCHEMA }
-    });
-    const raw = responseText(data);
-    return raw ? sanitizeClassification(JSON.parse(raw)) : NEUTRAL_CLASSIFICATION;
-  } catch(err){
-    console.warn('Classificação da intervenção falhou:', err);
-    return NEUTRAL_CLASSIFICATION;
-  }
+function classifyIntervention(text){
+  return classifyWith(generateContent, text, history);
 }
 
 async function sendMessage(text, { skipGuardrail = false } = {}){
@@ -741,37 +721,15 @@ async function sendMessage(text, { skipGuardrail = false } = {}){
   }
   setPending(true);
   const classification = await classificationPromise;
-  const rapportBefore = currentRapport();
-  const delta = normalizeRapportDelta(classification.rapportDelta);
-  const rapportAfter = applyRapportDelta(rapportBefore, delta);
-  const symptomsBefore = currentSymptomState();
-  const symptomsAfter = symptomModel && symptomsBefore
-    ? advance(symptomModel.network, symptomsBefore, interventionInputs(classification, symptomsBefore.activations, rapportAfter))
-    : null;
+  const turn = applyClassification({ patient, history, symptomModel, classification });
   history.push({ role: 'user', text, intervention: classification.intervention, targets: classification.targets });
   saveJSON(HISTORY_KEY, history);
   try {
-    // The phase is derived from the turn count, so a reloaded session resumes
-    // wherever the conversation actually was.
-    const exchange = history.filter(message => message.role === 'user').length;
-
-    const insight_level = typeof patient.insight_level === 'number' ? patient.insight_level : 0.5;
-    const neuroticism = typeof patient.personalityDomains?.N === 'number' ? patient.personalityDomains.N / 10 : 0.5;
-    const request = {
-      systemInstruction: { parts: [{ text: buildPatientSystemPrompt(patient, resolvePhase(exchange), resolveSessionPressure(remainingRatio, isFinalMessage), rapportAfter, insight_level, symptomsAfter && symptomsAfter.activations, responseLengthGuidance(insight_level, neuroticism)) }] },
-      contents: history.map(message => ({ role: message.role, parts: [{ text: message.text }] })),
-      generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA }
-    };
-    // One automatic retry: an empty or unreadable answer is usually a one-off.
-    let reply = '';
-    for(let attempt = 0; attempt < 2 && !reply; attempt++){
-      reply = parsePatientReply(responseText(await generateContent(request)));
-    }
-    if(!reply) throw new Error('O paciente não conseguiu responder.');
-    history.push({
-      role: 'model', text: reply, rapport: rapportAfter, rapportDelta: delta,
-      ...(symptomsAfter ? { symptoms: { activations: snapshot(symptomsAfter.activations), shift: symptomsAfter.shift } } : {})
+    const reply = await generatePatientReply(generateContent, {
+      patient, history, rapport: turn.rapportAfter, symptoms: turn.symptomsAfter,
+      timing: { remainingRatio, isFinalMessage }
     });
+    history.push(modelEntry(reply, turn));
     saveJSON(HISTORY_KEY, history);
   } catch(err){
     // Take the unanswered message back out, so the conversation never has a

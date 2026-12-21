@@ -1,7 +1,8 @@
 // Character Population Generator - app.js
 // Runs deferred after DOM parsing
 
-import { buildStoriesPrompt, STORIES_RESPONSE_SCHEMA } from './prompts/storyPrompt.js';
+import { generateStories } from './sessionEngine.js';
+import { buildSessionPatient, personalityDomainSummary as profileDomainSummary, personalityDomainScores as profileDomainScores, functionalSummary as profileFunctionalSummary } from './patientProfile.js';
 import { OPENING_MODES, RAPPORT_INITIAL } from './prompts/chatPrompt.js';
 import { getSessionMinutes, setSessionMinutes, clampSessionMinutes } from './settings.js';
 import { generateContent, responseText, getGeminiApiKey, setGeminiApiKey } from './gemini.js';
@@ -275,38 +276,16 @@ const storyCategoryLabels = {
 };
 const disclosureLabels = { facil: 'Fácil', moderado: 'Moderado', reservado: 'Reservado' };
 
-function personalityDomainSummary(p){
-  return personalityTraits.map(trait => {
-    const values = trait.facets.map(facet => p[facet.key]);
-    const avg = values.reduce((a,b)=>a+b,0) / values.length;
-    return `${trait.name}: ${avg.toFixed(1)}`;
-  }).join(', ');
-}
+const personalityDomainSummary = p => profileDomainSummary(personalityTraits, p);
+const personalityDomainScores = p => profileDomainScores(personalityTraits, p);
+const functionalSummary = f => profileFunctionalSummary(functionalTraits, f);
 
-// Numeric domain averages, used by the chat to derive the patient's opening
-// disposition from Extroversão.
-function personalityDomainScores(p){
-  return Object.fromEntries(personalityTraits.map(trait => {
-    const values = trait.facets.map(facet => p[facet.key]);
-    return [trait.key, +(values.reduce((a,b)=>a+b,0) / values.length).toFixed(2)];
-  }));
-}
-
-function functionalSummary(f){
-  return functionalTraits.map(trait => `${trait.name}: ${f[trait.key].toFixed(1)}`).join(', ');
-}
-
-async function fetchGeneratedStories(ch){
-  const data = await generateContent({
-    contents: [{ parts: [{ text: buildStoriesPrompt(ch, personalityDomainSummary(ch.personality), functionalSummary(ch.functional)) }] }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: STORIES_RESPONSE_SCHEMA }
+function fetchGeneratedStories(ch){
+  return generateStories(generateContent, {
+    ...ch,
+    personalitySummary: personalityDomainSummary(ch.personality),
+    functionalSummary: functionalSummary(ch.functional)
   });
-  const text = responseText(data);
-  if(!text) throw new Error('O Gemini não retornou conteúdo.');
-  let parsed;
-  try { parsed = JSON.parse(text); } catch(e){ throw new Error('Resposta do Gemini não é um JSON válido.'); }
-  if(!parsed || !Array.isArray(parsed.stories) || !parsed.stories.length) throw new Error('Resposta do Gemini sem histórias válidas.');
-  return parsed.stories;
 }
 
 // Patient chat handoff ------------------------------------------------------
@@ -319,36 +298,12 @@ function openChatTab(ch, targetWindow = null){
   // The chat tab has no settings UI, so the key must be configured here first.
   if(!getGeminiApiKey()){ if(targetWindow) targetWindow.close(); openSettingsModal('apiKey'); return; }
   const sessionId = `${ch.id}-${Date.now()}`;
-  const patient = {
-    id: ch.id,
-    name: ch.name,
-    gender: ch.gender,
-    ageRange: ch.ageRange,
-    age: ch.age,
-    education: ch.education,
-    socioeconomic: ch.socioeconomic,
-    occupation: ch.occupation,
-    hobby: ch.hobby,
-    sexualOrientation: ch.sexualOrientation,
-    physicalHealth: ch.physicalHealth,
-    hereditaryPsychopathologyTendencies: ch.hereditaryPsychopathologyTendencies,
-    communicationStyle: ch.communicationStyle,
-    communicationRegion: ch.communicationRegion,
-    reasonForFirstVisit: ch.reasonForFirstVisit,
-    personalitySummary: personalityDomainSummary(ch.personality),
-    personalityDomains: personalityDomainScores(ch.personality),
-    // Raw facet and functionality scores feed the hidden symptom network. They
-    // never reach the anamnese panel.
-    personality: ch.personality,
-    functional: ch.functional,
-    functionalSummary: functionalSummary(ch.functional),
-    insight_level: ch.insight_level,
+  const patient = buildSessionPatient(ch, {
+    personalityTraits, functionalTraits,
     // Drawn per session, so reopening the same patient gives a different opening.
     openingMode: OPENING_MODES[Math.floor(Math.random() * OPENING_MODES.length)].key,
-    durationMinutes: getSessionMinutes(),
-    rapport: ch.rapport,
-    stories: ch.stories
-  };
+    durationMinutes: getSessionMinutes()
+  });
   try {
     localStorage.setItem(`chatSession:${sessionId}`, JSON.stringify(patient));
   } catch(e){
