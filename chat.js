@@ -9,6 +9,7 @@ import { buildGuardrailPrompt, GUARDRAIL_RESPONSE_SCHEMA, GUARDRAIL_NOTICES, OVE
 import { DIAGRAM_FIELDS, buildDiagramForm } from './diagram.js';
 import { buildReviewPrompt, REVIEW_RESPONSE_SCHEMA } from './prompts/reviewPrompt.js';
 import { describeTrajectoryForReview, symptomLabel, SYMPTOM_KEYS } from './symptomNetwork.js';
+import { initFollowUp, describeIntervalForReview, intervalHtml, describeMeasuresForReview } from './chatFollowUp.js';
 
 const params = new URLSearchParams(window.location.search);
 const sessionId = params.get('session') || '';
@@ -134,6 +135,12 @@ function renderTimerChrome(){
     if(window.lucide) window.lucide.createIcons();
   }
 
+  if(followUp && (state === 'closed' || state === 'grace')){
+    timerButtonContainer.insertAdjacentHTML('beforeend', followUp.nextSessionButtonHtml());
+    const nextBtn = timerButtonContainer.querySelector('#nextSessionBtn');
+    if(nextBtn) nextBtn.addEventListener('click', () => followUp.open());
+  }
+
   timerVisibilityBtn.innerHTML = `<i data-lucide="${hidden ? 'eye-off' : 'eye'}" aria-hidden="true"></i>`;
   timerVisibilityBtn.title = hidden ? 'Mostrar o tempo' : 'Ocultar o tempo';
   timerVisibilityBtn.setAttribute('aria-label', timerVisibilityBtn.title);
@@ -212,7 +219,12 @@ async function submitSessionForReview(){
     // Gather data for review
     const diagramData = loadJSON(DIAGRAM_KEY) || {};
     const trajectory = sessionTrajectory();
-    const reviewPromptText = buildReviewPrompt(patient, history, diagramData, trajectory ? trajectory.text : '');
+    const supervisionContext = [
+      trajectory ? trajectory.text : '',
+      describeIntervalForReview(patient.lastInterval),
+      followUp ? describeMeasuresForReview(followUp.measures, followUp.measuresApplied()) : ''
+    ].filter(Boolean).join('\n\n');
+    const reviewPromptText = buildReviewPrompt(patient, history, diagramData, supervisionContext);
 
     // Call Gemini for review generation
     const data = await generateContent({
@@ -225,6 +237,8 @@ async function submitSessionForReview(){
 
     const report = JSON.parse(reportJson);
     if(trajectory) report.trajetoria = trajectory.rows;
+    if(patient.lastInterval) report.intervalo = patient.lastInterval;
+    if(followUp && followUp.measures && followUp.measuresApplied()) report.escalas = followUp.measures;
 
     // Store report in sessionStorage
     try { sessionStorage.setItem(REVIEW_REPORT_KEY, JSON.stringify(report)); } catch(e){ /* storage full */ }
@@ -327,7 +341,9 @@ function formatReportHtml(report){
       ${report.gabarito?.padroesCenttrais?.length ? `<p><strong>Padrões centrais:</strong> ${report.gabarito.padroesCenttrais.join(', ')}</p>` : ''}
     </div>
 
+    ${intervalHtml(report.intervalo)}
     ${formatTrajectoryHtml(report.trajetoria)}
+    ${report.escalas ? `<div class="report-section"><h3>Escalas aplicadas</h3><p>PHQ-9: <strong>${report.escalas.phq9.total}</strong> (${report.escalas.phq9.faixa}). GAD-7: <strong>${report.escalas.gad7.total}</strong> (${report.escalas.gad7.faixa}).</p></div>` : ''}
 
     <div class="report-section">
       <h3>Resumo Clínico</h3>
@@ -429,7 +445,8 @@ function initTimer(){
 // Side panel navigation (menu + views) -----
 const SIDE_VIEWS = {
   anamnese: { title: 'Anamnese' },
-  diagram: { title: 'Diagrama de Conceituação Cognitiva' }
+  diagram: { title: 'Diagrama de Conceituação Cognitiva' },
+  escalas: { title: 'Escalas' }
 };
 
 const DIAGRAM_KEY = `chatDiagram:${sessionId}`;
@@ -490,6 +507,11 @@ function startSession(){
   chatWorkspace.hidden = false;
   renderAnamnese();
   initDiagram();
+  followUp = initFollowUp({
+    patient, sessionId, symptomModel,
+    getHistory: () => history,
+    isSessionOver: () => timerState() === 'closed' || timerState() === 'grace'
+  });
   showSideView(null); // Start in the main menu
   // The timer must be restored before the first render: the empty-state message
   // depends on whether the session is idle, running or already over.
@@ -536,6 +558,7 @@ let checking = false;
 // Hidden symptom network. Sessions opened before facet scores were handed over
 // have no `personality`, so they simply run without it.
 const symptomModel = createSymptomModel(patient);
+let followUp = null; // set in startSession
 
 function currentSymptomState(){
   return symptomStateOf(history, symptomModel);

@@ -58,6 +58,7 @@ test('Atender prepares the case and opens the session', async ({ page, context }
   await chat.waitForURL(/chat\.html\?session=/);
   await expect(chat.locator('#patientHeading')).toHaveText(name);
   expect(calls.filter(c => c.kind === 'stories')).toHaveLength(1);
+  expect(calls.filter(c => c.kind === 'life')).toHaveLength(1);
 
   // A session in the new tab: start the clock, send one message.
   await chat.locator('#timerStartBtn').click();
@@ -115,4 +116,71 @@ test('a cut-off patient reply is kept, and a failed one hands the message back',
   await expect(chat.locator('#chatError')).toContainText('Sua mensagem voltou para a caixa de texto');
   await expect(chat.locator('#chatInput')).toHaveValue('E o que o médico disse?');
   await expect(chat.locator('.from-psychologist')).toHaveCount(1);
+});
+
+test('a case continues across sessions', async ({ page, context }) => {
+  const calls = await mockGemini(context);
+  await page.goto('/');
+  const card = page.locator('.patient-card').first();
+  const name = await card.locator('h3').textContent();
+  const [chat] = await Promise.all([context.waitForEvent('page'), card.getByRole('button', { name: 'Atender' }).click()]);
+  await chat.waitForURL(/chat\.html/);
+  await expect(chat.locator('#sessionKicker')).toHaveText('Primeira sessão');
+
+  // The patient prompt carries the present life, never the answer key.
+  await chat.locator('#timerStartBtn').click();
+  await chat.locator('#chatInput').fill('Como foi a sua semana?');
+  await chat.locator('#sendBtn').click();
+  await expect(chat.getByText('Nada tem tido graça.')).toBeVisible();
+  const firstPrompt = calls.find(c => c.kind === 'patient').body.systemInstruction.parts[0].text;
+  expect(firstPrompt).toContain('SUA VIDA AGORA');
+  expect(firstPrompt).toContain('Acha que é cansaço do trabalho.');
+  expect(firstPrompt).not.toContain('Faz tudo sozinha para evitar conflito.');
+
+  // Scales: the patient fills them in.
+  await chat.getByRole('button', { name: 'Escalas' }).click();
+  await chat.getByRole('button', { name: 'Aplicar PHQ-9 e GAD-7' }).click();
+  await expect(chat.locator('.measure-block')).toHaveCount(2);
+  await expect(chat.locator('.measure-block').first().locator('.measure-item')).toHaveCount(9);
+
+  // End the session and move on two weeks.
+  await chat.locator('#timerEndBtn').click();
+  await chat.locator('#endSessionConfirmBtn').click();
+  await chat.locator('#nextSessionBtn').click();
+  await chat.getByLabel('Duas semanas').check();
+  await chat.locator('#advanceConfirmBtn').click();
+  await expect(chat.locator('#sessionKicker')).toHaveText('Sessão 2 do acompanhamento');
+  await expect(chat.locator('#patientHeading')).toHaveText(name);
+  expect(calls.filter(c => c.kind === 'summary')).toHaveLength(1);
+  expect(calls.filter(c => c.kind === 'interval')).toHaveLength(1);
+
+  // The second session knows what happened in between.
+  await chat.locator('#timerStartBtn').click();
+  await chat.locator('#chatInput').fill('E como foram esses dias?');
+  await chat.locator('#sendBtn').click();
+  await expect(chat.locator('.from-patient')).toHaveCount(1);
+  const secondPrompt = calls.filter(c => c.kind === 'patient').pop().body.systemInstruction.parts[0].text;
+  expect(secondPrompt).toContain('ESTA É A SESSÃO 2');
+  expect(secondPrompt).toContain('A mãe, Rita, foi ao médico na quarta.');
+  expect(secondPrompt).toContain('Falei do cansaço e do café.');
+  expect(secondPrompt).toContain('Choveu e faltou luz');
+
+  // Supervision sees the interval as answer key.
+  await chat.locator('#timerEndBtn').click();
+  await chat.locator('#endSessionConfirmBtn').click();
+  await chat.locator('#timerEndBtn').click();
+  await expect(chat.locator('#reviewContent')).toContainText('Entre a sessão anterior e esta');
+  await expect(chat.locator('#reviewContent')).toContainText('Anotar a hora que dorme');
+  const review = calls.find(c => c.kind === 'review').body.contents[0].parts[0].text;
+  expect(review).toContain('ENTRE A SESSÃO ANTERIOR E ESTA');
+  expect(review).toContain('Faz tudo sozinha para evitar conflito.');
+
+  // Waiting room: the case continues, and can be restarted.
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(card.locator('.patient-sessions')).toHaveText('Em acompanhamento: sessão 2');
+  await expect(card.getByRole('button', { name: 'Continuar' })).toBeVisible();
+  page.once('dialog', d => d.accept());
+  await card.getByRole('button', { name: 'Recomeçar caso' }).click();
+  await expect(card.getByRole('button', { name: 'Atender' })).toBeVisible();
 });

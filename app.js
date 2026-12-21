@@ -7,6 +7,7 @@ import { OPENING_MODES, RAPPORT_INITIAL } from './prompts/chatPrompt.js';
 import { getSessionMinutes, setSessionMinutes, clampSessionMinutes } from './settings.js';
 import { generateContent, responseText, getGeminiApiKey, setGeminiApiKey } from './gemini.js';
 import { initPatientsView } from './patients.js';
+import { readCase, writeCase, caseKey } from './chatFollowUp.js';
 import { pickAge, pickWeighted as demoPickWeighted, pickEducation, pickSocioeconomic, occupationWeights, sampleInsightLevel } from './demographics.js';
 
 // Trait definitions are loaded from the JSON data files before the app starts.
@@ -316,7 +317,12 @@ function openChatTab(ch, targetWindow = null){
     alert('Não foi possível abrir a conversa: armazenamento do navegador indisponível.');
     return;
   }
-  const url = `chat.html?session=${encodeURIComponent(sessionId)}`;
+  // A new first session starts (or restarts) the case.
+  writeCase({ characterId: ch.id, current: sessionId, sessions: [{ numero: 1, sessionId }], updatedAt: new Date().toISOString() });
+  navigateTo(`chat.html?session=${encodeURIComponent(sessionId)}`, targetWindow);
+}
+
+function navigateTo(url, targetWindow){
   if(targetWindow){
     targetWindow.opener = null;
     targetWindow.location.href = url;
@@ -329,6 +335,12 @@ function openChatTab(ch, targetWindow = null){
 // the session. Throws so the card can show what went wrong.
 async function attendPatient(ch){
   if(!getGeminiApiKey()){ openSettingsModal('apiKey'); return; }
+  // A case in progress continues where it is: its current session.
+  const record = readCase(ch.id);
+  if(record && record.current && localStorage.getItem(`chatSession:${record.current}`)){
+    navigateTo(`chat.html?session=${encodeURIComponent(record.current)}`, null);
+    return;
+  }
   const ready = ch.stories && ch.stories.length && ch.life;
   const tab = window.open('', '_blank');
   if(!tab) throw new Error('o navegador bloqueou a nova aba. Permita pop-ups para este site.');
@@ -835,7 +847,12 @@ window.addEventListener('resize', () => { if(!generatorView.hidden) renderScatte
 patientsView = initPatientsView({
   getCharacters: () => state.characters,
   ageRanges,
-  attend: attendPatient
+  attend: attendPatient,
+  restart: ch => {
+    if(!confirm(`Recomeçar o caso de ${ch.name}? A próxima vez que você atender será uma primeira sessão. As conversas anteriores continuam salvas no navegador.`)) return false;
+    try { localStorage.removeItem(caseKey(ch.id)); } catch(e){ /* nothing to remove */ }
+    return true;
+  }
 });
 
 // Initial population: the saved one if there is one, otherwise a fresh one.

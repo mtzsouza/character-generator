@@ -2255,6 +2255,7 @@ input, select, textarea {
 .patient-intake dd {
   margin: 0;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 .patient-foot {
@@ -2408,4 +2409,158 @@ input, select, textarea {
 .life-row dd {
   margin: 0;
   color: var(--ink);
+}
+
+/* Follow-up: restart link on cards, scales panel, next-session modal, report. */
+.restart-btn {
+  justify-self: start;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.restart-btn:hover {
+  color: var(--danger);
+}
+
+.measures-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.measure-block h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.measure-block h3 small {
+  color: var(--ink-2);
+  font-family: var(--font-body);
+  font-weight: 400;
+}
+
+.measure-block ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.measure-item {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 13px;
+}
+
+.measure-item strong {
+  font-size: 13px;
+}
+
+.measure-item small {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.measure-alert {
+  background: var(--danger-soft);
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.measure-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger-deep);
+  font-size: 13px;
+}
+
+.interval-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 12px 0 4px;
+  padding: 0;
+  border: 0;
+}
+
+.interval-options legend {
+  margin-bottom: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.interval-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.advance-status {
+  min-height: 1.5em;
+  color: var(--ink-2);
+}
+
+.report-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.report-actions .primary-button,
+.report-actions .secondary-button {
+  width: auto;
+  margin: 0;
+  padding: 10px 16px;
+  white-space: nowrap;
+}
+
+.attr-list {
+  display: grid;
+  gap: 6px;
+}
+
+.attr-row {
+  display: grid;
+  grid-template-columns: minmax(0, 15em) 1fr 3em;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.attr-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.attr-bar i {
+  display: block;
+  height: 100%;
+}
+
+.attr-good i {
+  background: var(--primary);
+}
+
+.attr-bad i {
+  background: var(--danger);
+}
+
+.attr-row strong {
+  text-align: right;
 }

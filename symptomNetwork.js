@@ -138,7 +138,8 @@ export const PARAMS = {
   inertia: 0.5,            // share of the previous activation kept each turn
   resistance: 0.9,         // how much joint activation dampens therapeutic input
   plasticity: 0.15,        // share of each input that durably shifts the threshold
-  maxShift: 0.3,           // cap on that durable shift, either direction
+  maxShift: 0.3,           // cap on that durable shift within one session
+  maxLearned: 0.45,        // cap on what accumulates across sessions
   warmupSteps: 30          // steps run without input to find the starting state
 };
 
@@ -168,12 +169,13 @@ function neuroticismOf(personality){
 
 // One lag-1 update. `inputs` maps symptom key -> exogenous input (negative =
 // therapeutic, positive = aggravating). `shift` holds the durable threshold
-// shifts accumulated so far in the session. Returns new activations.
-export function step(network, activations, inputs = {}, shift = {}){
+// shifts accumulated so far in the session; `learned` what was carried over
+// from earlier sessions (see caseEngine.js). Returns new activations.
+export function step(network, activations, inputs = {}, shift = {}, learned = {}){
   const { thresholds, connectivity } = network;
   return Object.fromEntries(SYMPTOM_KEYS.map(key => {
     const drive = INCOMING[key].reduce((sum, [from, w]) => sum + w * activations[from], 0);
-    const threshold = thresholds[key] + (shift[key] || 0);
+    const threshold = thresholds[key] + (shift[key] || 0) + (learned[key] || 0);
     const target = sigmoid(PARAMS.gain * (connectivity * drive + (inputs[key] || 0) - threshold));
     const next = PARAMS.inertia * activations[key] + (1 - PARAMS.inertia) * target;
     return [key, +clamp01(next).toFixed(4)];
@@ -195,7 +197,12 @@ export function updateShift(shift = {}, inputs = {}){
 // Full turn: apply the inputs, then remember part of them.
 export function advance(network, state, inputs = {}){
   const shift = updateShift(state.shift, inputs);
-  return { activations: step(network, state.activations, inputs, shift), shift };
+  const learned = state.learned || {};
+  return { activations: step(network, state.activations, inputs, shift, learned), shift, learned };
+}
+
+export function clampLearned(value){
+  return Math.max(-PARAMS.maxLearned, Math.min(PARAMS.maxLearned, value));
 }
 
 // Builds the patient's network and the state they walk in with: the network is

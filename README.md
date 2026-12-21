@@ -98,6 +98,83 @@ plays the patient, powered by Gemini.
   vocabulary and expressions. It is deliberately kept out of the anamnese, so it
   is something you notice from how they talk rather than read off the chart.
 
+## Present life of the patient
+
+Patients used to have only a biography (stories), so they answered everything
+with the past. Each prepared patient now also gets a present-life layer
+(`prompts/lifePrompt.js`): who lives in the house, the real week with times,
+work, money, health habits, three or four open situations, small recent
+incidents, and the patient's own lay theory of the problem (usually present,
+external or bodily), why they came, what they expect and what they avoid.
+`pontoCego` (what the patient does not see) is the supervisor's answer key and
+never reaches the patient prompt. The patient prompt tells the patient to talk
+mostly about the present, to go to the past only when asked or cued, and to
+sometimes answer something else, minimise or agree to please.
+
+## Follow-up across sessions
+
+When a session is over, **Próxima sessão** moves the case on by one week, two
+weeks or a month (`caseEngine.js`, `sessionEngine.advanceToNextSession`).
+
+1. A summary call extracts what the patient remembers of the session and
+   whether a task was agreed.
+2. The engine simulates the days on the hidden symptom network:
+   - what moved in the session is kept in part, more with a better alliance
+     (rapport at the end) and with the homework, with diminishing returns and a
+     ceiling that is lower when the alliance is weak; harm is kept more readily;
+   - homework is done, half done or not done, depending on conscientiousness,
+     fatigue and anhedonia, alliance and the task's difficulty;
+   - life events are drawn (`data/lifeEvents.js`), more and more negative with
+     high neuroticism and poor functioning; big ones weigh for weeks;
+   - slow natural recovery, and small daily ups and downs.
+3. The same days are replayed without the session, without the homework and
+   without the events, to split the change by source.
+4. A narrative call turns the drawn events into concrete facts of this
+   patient's life and updates the open situations.
+
+The next session's patient remembers the earlier sessions in their own words,
+knows what happened in between (and tells it their own way), starts from the
+carried symptom state and rapport, and fills in PHQ-9 and GAD-7 consistently
+with it (menu **Escalas**). The supervision report of a follow-up session shows
+what happened between the sessions and where the change came from.
+
+Calibration (12 weekly sessions, 100 seeds, PHQ-9 start to end;
+`node scripts/calibrar-acompanhamento.mjs` reproduces it):
+
+| Patient | Good therapy | Weak alliance | Time only | Harmful |
+| --- | --- | --- | --- | --- |
+| Average | 6.8 → 1.4 | 6.8 → 1.9 | 6.8 → 3.4 | 6.8 → 8.4 |
+| Vulnerable | 15.8 → 5.2 | 15.8 → 7.5 | 15.8 → 13.4 | 15.8 → 15.8 |
+| Severe | 21.4 → 14.5 | 21.4 → 18.8 | 21.4 → 21.8 | 21.4 → 22.0 |
+
+"Good therapy" there is an idealised student (validation and Socratic
+questioning every turn); real sessions land below it.
+
+The waiting room continues a case where it is (**Continuar**) and can restart
+it (**Recomeçar caso**).
+
+## Fixed evaluation
+
+`avaliacao/` runs the same 18 psychologist lines (`roteiro.js`) with the same 10
+patients (`pacientes.json`) through the session engine, has a judge label each
+answer (present or past, explains by the past, concrete current fact,
+psychology jargon, answered something else) and measures how alike the patients
+are (shared words, shared meaning, repeated phrases). Runs on your machine,
+since it calls Gemini:
+
+```text
+set GEMINI_API_KEY=your-key                       (Windows cmd)
+npm run avaliar -- --versao base --codigo avaliacao/linha-de-base
+npm run avaliar -- --versao nova
+npm run avaliar -- --comparar base,nova
+```
+
+The comparison writes a side-by-side report and a blind reading pack (each
+transcript under a random code, the key in a separate file). About 400 calls per
+version; with the default limit of 12 calls per minute it takes around 35
+minutes, and an interrupted run resumes where it stopped. `--mock` runs it with
+a fake Gemini, to check the setup.
+
 ## Hidden symptom network
 
 Each patient carries a hidden network of 15 symptoms (`symptomNetwork.js`),
@@ -146,6 +223,13 @@ The end-to-end tests mock Gemini, so they need no API key and spend no quota.
 
 - `index.html` - application markup (waiting room and generator tabs)
 - `patients.js` - waiting room view
+- `sessionEngine.js` - one turn of a session, case preparation and moving to the next session, with no screen (used by the chat and the evaluation)
+- `caseEngine.js` - what happens between sessions (alliance, homework, life events, time, PHQ-9/GAD-7)
+- `chatFollowUp.js` - session number, scales and next-session flow in the chat page
+- `patientProfile.js` - builds the session patient from a character
+- `prompts/lifePrompt.js`, `prompts/casePrompt.js` - present life; session summary and interval narrative
+- `data/lifeEvents.js` - life events catalogue
+- `avaliacao/` - fixed evaluation
 - `scripts/dev-server.mjs` - local development server
 - `tests/e2e/` - end-to-end tests with a mocked Gemini
 - `style.css` - interface styling (shared by both pages); every colour comes from the tokens at the top

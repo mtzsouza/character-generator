@@ -7,13 +7,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap">
-  <link rel="stylesheet" href="style.css?v=27">
+  <link rel="stylesheet" href="style.css?v=28">
 </head>
 <body>
   <main class="app-shell chat-shell">
     <header class="page-header">
       <div>
-        <p class="modal-kicker">Sessão de psicologia</p>
+        <p class="modal-kicker" id="sessionKicker">Sessão de psicologia</p>
         <h1 id="patientHeading">Carregando paciente...</h1>
       </div>
       <div class="header-actions session-timer" id="sessionTimer">
@@ -41,9 +41,11 @@
         <div id="sideMenu" class="side-menu">
           <button class="side-menu-item" type="button" data-view="anamnese" title="Anamnese" aria-label="Anamnese"><i data-lucide="clipboard-list"></i></button>
           <button class="side-menu-item" type="button" data-view="diagram" title="Diagrama" aria-label="Diagrama"><i data-lucide="network"></i></button>
+          <button class="side-menu-item" type="button" data-view="escalas" title="Escalas" aria-label="Escalas"><i data-lucide="list-checks"></i></button>
         </div>
         <div id="sideView-anamnese" class="side-view" hidden><div id="anamnese" class="anamnese"></div></div>
         <div id="sideView-diagram" class="side-view" hidden><form id="diagramForm" class="diagram-form"></form></div>
+        <div id="sideView-escalas" class="side-view" hidden><div id="measuresPanel" class="measures-panel"></div></div>
       </section>
 
       <section class="panel chat-panel">
@@ -78,11 +80,32 @@
       </div>
       <div id="reviewContent" class="review-content" aria-live="polite"></div>
       <div class="report-actions">
-        <button id="reportDownloadBtn" class="secondary-button" type="button">Baixar Relatório</button>
+        <button id="reportDownloadBtn" class="secondary-button" type="button">Baixar relatório</button>
+        <button id="reportNextSessionBtn" class="primary-button" type="button">Próxima sessão</button>
       </div>
     </section>
   </div>
 
+  <div id="advanceModal" class="modal-backdrop" hidden>
+    <section class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="advanceTitle">
+      <div class="modal-header">
+        <div>
+          <p class="modal-kicker">Acompanhamento</p>
+          <h2 id="advanceTitle">Ir para a próxima sessão</h2>
+        </div>
+        <button id="advanceCloseBtn" class="modal-close" type="button" aria-label="Cancelar"><i data-lucide="x" aria-hidden="true"></i></button>
+      </div>
+      <p class="small">O tempo passa até a próxima sessão. Nesse intervalo a vida do paciente segue: a tarefa combinada pode ser feita ou não, coisas boas e ruins podem acontecer, e o que mudou nesta sessão fica em parte, conforme a relação que vocês construíram. Você vai saber o que aconteceu do jeito real: pelo que o paciente contar.</p>
+      <fieldset class="interval-options" id="intervalOptions">
+        <legend>Intervalo até a próxima sessão</legend>
+      </fieldset>
+      <p id="advanceStatus" class="small advance-status" aria-live="polite"></p>
+      <div class="confirm-actions">
+        <button id="advanceCancelBtn" class="secondary-button" type="button">Cancelar</button>
+        <button id="advanceConfirmBtn" class="primary-button" type="button">Avançar</button>
+      </div>
+    </section>
+  </div>
   <div id="endSessionModal" class="modal-backdrop" hidden>
     <section class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="endSessionTitle" aria-describedby="endSessionText">
       <div class="modal-header">
@@ -101,6 +124,6 @@
   </div>
 
   <script src="https://unpkg.com/lucide@0.468.0"></script>
-  <script src="chat.js?v=21" type="module"></script>
+  <script src="chat.js?v=22" type="module"></script>
 </body>
 </html>

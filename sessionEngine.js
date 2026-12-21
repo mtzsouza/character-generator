@@ -15,6 +15,8 @@ import {
 import { buildInterventionPrompt, INTERVENTION_RESPONSE_SCHEMA, NEUTRAL_CLASSIFICATION, sanitizeClassification } from './prompts/interventionPrompt.js';
 import { buildStoriesPrompt, STORIES_RESPONSE_SCHEMA } from './prompts/storyPrompt.js';
 import { buildLifePrompt, LIFE_RESPONSE_SCHEMA } from './prompts/lifePrompt.js';
+import { buildSessionSummaryPrompt, SESSION_SUMMARY_SCHEMA, buildIntervalPrompt, INTERVAL_SCHEMA } from './prompts/casePrompt.js';
+import { advanceCase, scoreMeasures, mulberry32, seedFrom } from './caseEngine.js';
 import { createNetwork, advance, interventionInputs, snapshot } from './symptomNetwork.js';
 
 export const CONTEXT_TURNS = 6;
@@ -156,4 +158,85 @@ export async function generateLife(generate, patient){
   try { life = JSON.parse(text); } catch(e){ throw new Error('Resposta do Gemini não é um JSON válido.'); }
   if(!life || typeof life.teoriaLeiga !== 'string') throw new Error('Vida atual do paciente incompleta.');
   return life;
+}
+
+// --- Moving the case to the next session ----------------------------------------------------
+// The session summary and the interval narrative are LLM calls; whether the
+// homework was done, what happened in the week and how the symptoms moved are
+// decided by caseEngine.js. Returns the next session's patient entry plus the
+// hidden record of the interval (for supervision).
+
+async function generateJSON(generate, prompt, schema){
+  const data = await generate({
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: schema }
+  });
+  const text = responseText(data);
+  if(!text) throw new Error('O Gemini não retornou conteúdo.');
+  return JSON.parse(text);
+}
+
+const MEMORY_SESSIONS = 3;
+
+export async function advanceToNextSession(generate, { patient, history, symptomModel, days = 7, seedKey }){
+  if(!symptomModel) throw new Error('Este paciente foi criado antes da rede de sintomas e não pode avançar de sessão. Comece um caso novo pela sala de espera.');
+  const sessionNumber = patient.sessionNumber || 1;
+  const summary = await generateJSON(generate, buildSessionSummaryPrompt(patient, history), SESSION_SUMMARY_SCHEMA);
+  const end = currentSymptomState(history, symptomModel);
+  const advance = advanceCase({
+    patient,
+    network: symptomModel.network,
+    sessionStart: { activations: symptomModel.state.activations, learned: symptomModel.state.learned || {} },
+    sessionEnd: { activations: end.activations, shift: end.shift || {}, learned: end.learned || symptomModel.state.learned || {} },
+    rapportEnd: currentRapport(history, patient),
+    task: summary.tarefa,
+    days,
+    seed: seedFrom(`${seedKey || patient.id}:${sessionNumber}`),
+    ongoing: patient.ongoingEvents || []
+  });
+  const narrative = await generateJSON(generate, buildIntervalPrompt(patient, advance), INTERVAL_SCHEMA);
+
+  const memories = [...(patient.sessionMemories || []), { numero: sessionNumber, lembranca: summary.lembrancaDoPaciente || [] }];
+  const previousSessions = memories.slice(-MEMORY_SESSIONS)
+    .map(m => `- Sessão ${m.numero}: ${(m.lembranca || []).join(' ')}`).join('\n');
+  const sinceLastSession = (narrative.relato || []).map(r => `- ${r}`).join('\n');
+
+  const nextPatient = {
+    ...patient,
+    sessionNumber: sessionNumber + 1,
+    rapport: advance.nextRapport,
+    startSymptoms: advance.nextState,
+    measures: advance.measures,
+    ongoingEvents: advance.ongoingNext,
+    sessionMemories: memories,
+    previousSessions,
+    sinceLastSession,
+    life: {
+      ...(patient.life || {}),
+      incidentesRecentes: narrative.incidentesRecentes || (patient.life || {}).incidentesRecentes,
+      situacoesEmAberto: narrative.situacoesEmAberto || (patient.life || {}).situacoesEmAberto
+    },
+    // Hidden record of what happened between the sessions, for supervision.
+    lastInterval: {
+      days: advance.days,
+      relato: narrative.relato || [],
+      events: advance.events,
+      ongoing: advance.ongoing,
+      homework: advance.homework,
+      task: summary.tarefa,
+      retention: advance.retention,
+      joint: advance.joint,
+      attribution: advance.attribution
+    }
+  };
+  return { nextPatient, summary, advance, narrative };
+}
+
+// PHQ-9 and GAD-7 as the patient would fill them in at the start of this
+// session. Follow-up sessions carry the scores drawn when the case advanced;
+// a first session draws them from its own starting state.
+export function sessionMeasures(patient, symptomModel, sessionId){
+  if(patient.measures) return patient.measures;
+  if(!symptomModel) return null;
+  return scoreMeasures(symptomModel.state.activations, mulberry32(seedFrom(`medidas:${sessionId}`)));
 }

@@ -4,6 +4,7 @@
 // away what the session is meant to uncover.
 
 import { createNetwork, jointActivation, SYMPTOM_KEYS, EDGES } from './symptomNetwork.js';
+import { readCase } from './chatFollowUp.js';
 
 const PAGE_SIZE = 24;
 
@@ -84,7 +85,7 @@ function ageText(ch){
 }
 
 // --- View ---------------------------------------------------------------------------
-export function initPatientsView({ getCharacters, ageRanges, attend }){
+export function initPatientsView({ getCharacters, ageRanges, attend, restart }){
   const list = document.getElementById('patientList');
   const count = document.getElementById('patientCount');
   const search = document.getElementById('patientSearch');
@@ -119,7 +120,12 @@ export function initPatientsView({ getCharacters, ageRanges, attend }){
     const preparing = state === 'preparing';
     const error = state && state !== 'preparing' ? state : '';
     const ready = !!(ch.stories && ch.stories.length);
-    const sessionText = sessions ? `${sessions} ${sessions === 1 ? 'sessão realizada' : 'sessões realizadas'}` : (ready ? 'Caso preparado' : 'Primeira consulta');
+    const record = readCase(ch.id);
+    const caseNumber = record && record.sessions ? Math.max(...record.sessions.map(x => x.numero)) : 0;
+    const sessionText = caseNumber > 1
+      ? `Em acompanhamento: sessão ${caseNumber}`
+      : sessions ? `${sessions} ${sessions === 1 ? 'sessão realizada' : 'sessões realizadas'}` : (ready ? 'Caso preparado' : 'Primeira consulta');
+    const actionLabel = record ? 'Continuar' : 'Atender';
     return `<article class="patient-card case-${info.level.key}${preparing ? ' is-preparing' : ''}" data-id="${escapeHtml(ch.id)}">
       <div class="patient-head">
         ${glyphSvg(info.activations)}
@@ -137,9 +143,10 @@ export function initPatientsView({ getCharacters, ageRanges, attend }){
         <div class="patient-status">
           <span class="case-level">${info.level.label}</span>
           <span class="patient-sessions">${sessionText}</span>
+          ${record ? `<button type="button" class="text-button restart-btn" data-restart="${escapeHtml(ch.id)}">Recomeçar caso</button>` : ''}
         </div>
         <button type="button" class="primary-button attend-btn" data-attend="${escapeHtml(ch.id)}" ${preparing ? 'disabled' : ''}>
-          ${preparing ? '<i data-lucide="loader-2" class="spinner" aria-hidden="true"></i> Preparando caso' : (error ? 'Tentar de novo' : 'Atender')}
+          ${preparing ? '<i data-lucide="loader-2" class="spinner" aria-hidden="true"></i> Preparando caso' : (error ? 'Tentar de novo' : actionLabel)}
         </button>
       </footer>
     </article>`;
@@ -176,6 +183,12 @@ export function initPatientsView({ getCharacters, ageRanges, attend }){
   }
 
   list.addEventListener('click', ev => {
+    const again = ev.target.closest('[data-restart]');
+    if(again){
+      const ch = getCharacters().find(c => c.id === again.dataset.restart);
+      if(ch && restart && restart(ch)) render();
+      return;
+    }
     const btn = ev.target.closest('[data-attend]');
     if(!btn) return;
     const ch = getCharacters().find(c => c.id === btn.dataset.attend);

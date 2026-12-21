@@ -20,6 +20,23 @@ export async function mockGemini(context){
         { title: 'Trabalho', category: 'cotidiano', disclosure: 'facil', summary: 'O trabalho anda corrido.' },
         { title: 'Segredo', category: 'nucleo_oculto', disclosure: 'reservado', summary: 'Algo guardado.' }
       ] };
+    } else if(text.includes('VIDA ATUAL de um personagem')){
+      kind = 'life';
+      answer = {
+        casa: [{ nome: 'Rita', relacao: 'mãe', idade: 60, comoEsta: 'Cobra demais.' }], pessoasForaDeCasa: [],
+        rotina: 'Acorda às 6h, trabalha até as 18h.', trabalho: 'Loja no centro.', dinheiro: 'Conta de luz atrasada.',
+        saude: 'Dorme mal, muito café.', situacoesEmAberto: [{ titulo: 'Exame', detalhe: 'Precisa marcar cardiologista.', comoVe: 'Vai deixando.' }],
+        incidentesRecentes: ['Queimou a mão no fogão'], teoriaLeiga: 'Acha que é cansaço do trabalho.',
+        motivoDaBusca: 'O médico do posto mandou.', expectativa: 'Dormir melhor.', assuntosQueEvita: ['o pai'],
+        pontoCego: 'Faz tudo sozinha para evitar conflito.'
+      };
+    } else if(text.includes('extrai o que o paciente leva')){
+      kind = 'summary';
+      answer = { lembrancaDoPaciente: ['Falei do cansaço e do café.'], temas: ['sono'], tarefa: { combinada: true, descricao: 'Anotar a hora que dorme', alvos: ['sono'], dificuldade: 'facil' } };
+    } else if(text.includes('entre duas sessões de psicoterapia')){
+      kind = 'interval';
+      answer = { relato: ['A mãe, Rita, foi ao médico na quarta.', 'Anotou a hora de dormir em três noites.'],
+        incidentesRecentes: ['Choveu e faltou luz'], situacoesEmAberto: [{ titulo: 'Exame', detalhe: 'Marcou para dia 10.', comoVe: 'Aliviada.' }] };
     } else if(text.includes('classificando, em tempo real')){
       kind = 'classifier';
       answer = { intervention: 'validacao_empatica', targets: ['humor_deprimido'], rapportDelta: 20 };
