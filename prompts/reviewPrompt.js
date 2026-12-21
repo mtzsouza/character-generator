@@ -68,7 +68,7 @@ O PACIENTE (como foi gerado):
 - Dados demográficos: ${patient.age} anos, ${patient.education}, ${patient.socioeconomic}
 - Personalidade (Big Five, escala 0-10): Neuroticismo ${domain(patient, 'N').toFixed(1)}, Extroversão ${domain(patient, 'E').toFixed(1)}, Abertura ${domain(patient, 'O').toFixed(1)}, Amabilidade ${domain(patient, 'A').toFixed(1)}, Conscienciosidade ${domain(patient, 'C').toFixed(1)}
 - Funcionalidade (escala 0-10): ${patient.functionalSummary || '(não informada)'}
-- Histórico familiar: ${patient.hereditaryPsychopathologyTendencies || '-'}
+- Histórico familiar: ${patient.hereditaryPsychopathologyTendencies || '-'}${patient.life ? `\n- Como o paciente explica o próprio problema (teoria leiga): ${patient.life.teoriaLeiga}\n- O que o paciente não percebe sobre si (ponto cego, gabarito): ${patient.life.pontoCego}` : ''}${patient.sessionNumber > 1 ? `\n- Esta é a sessão ${patient.sessionNumber} do acompanhamento.` : ''}
 - Histórico: ${patient.stories && patient.stories.length ? patient.stories.map(s => `${s.title || 'Sin título'} (${s.category})`).join('; ') : 'Sem histórias registradas'}
 
 DIAGNOSIS PRESUMÍVEL DO PACIENTE (baseado em perfil):

@@ -2386,3 +2386,26 @@ input, select, textarea {
     animation: none;
   }
 }
+
+/* Teacher's view of the patient's present life, in the profile modal. */
+.life-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.life-row {
+  display: grid;
+  grid-template-columns: 11em 1fr;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.life-row dt {
+  color: var(--ink-3);
+}
+
+.life-row dd {
+  margin: 0;
+  color: var(--ink);
+}

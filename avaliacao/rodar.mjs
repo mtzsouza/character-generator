@@ -350,7 +350,7 @@ async function mockGenerate(body){
     return wrap({ reply: `Resposta ${mockCounter} de ${name}: ontem fui ao mercado às ${mockCounter % 12} horas.` });
   }
   if(text.includes('gerador de histórias')) return wrap({ stories: [{ title: 'x', category: 'cotidiano', disclosure: 'facil', summary: 'Trabalho.' }] });
-  if(text.includes('vida atual do personagem')) return wrap(mockLife());
+  if(text.includes('VIDA ATUAL de um personagem')) return wrap(mockLife());
   if(text.includes('classificando, em tempo real')) return wrap({ intervention: 'exploracao', targets: [], rapportDelta: 0 });
   if(text.includes('Você avalia respostas de um paciente simulado')){
     const n = (text.match(/PACIENTE:/g) || []).length;
@@ -359,9 +359,12 @@ async function mockGenerate(body){
   return wrap({});
 }
 function mockLife(){
-  return { casa: [{ nome: 'Ana', relacao: 'esposa', nota: '' }], rotina: 'Acorda às 6h.', trabalho: 'Escritório.', saude: 'Sem remédios.',
-    situacoesEmAberto: ['Conta atrasada'], incidentesRecentes: ['Perdeu o ônibus'], teoriaLeiga: 'Acha que é cansaço do trabalho.',
-    motivoDaBusca: 'O médico indicou.', expectativa: 'Quer dormir melhor.', pontoCego: 'Não percebe que evita conflitos.' };
+  return { casa: [{ nome: 'Ana', relacao: 'esposa', idade: 40, comoEsta: 'Distante.' }], pessoasForaDeCasa: [],
+    rotina: 'Acorda às 6h.', trabalho: 'Escritório.', dinheiro: 'Apertado.', saude: 'Sem remédios.',
+    situacoesEmAberto: [{ titulo: 'Conta atrasada', detalhe: 'Luz.', comoVe: 'Vai dar um jeito.' }],
+    incidentesRecentes: ['Perdeu o ônibus'], teoriaLeiga: 'Acha que é cansaço do trabalho.',
+    motivoDaBusca: 'O médico indicou.', expectativa: 'Quer dormir melhor.', assuntosQueEvita: ['o pai'],
+    pontoCego: 'Não percebe que evita conflitos.' };
 }
 
 if(args.comparar) await compare();

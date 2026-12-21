@@ -14,6 +14,7 @@ import {
 } from './prompts/chatPrompt.js';
 import { buildInterventionPrompt, INTERVENTION_RESPONSE_SCHEMA, NEUTRAL_CLASSIFICATION, sanitizeClassification } from './prompts/interventionPrompt.js';
 import { buildStoriesPrompt, STORIES_RESPONSE_SCHEMA } from './prompts/storyPrompt.js';
+import { buildLifePrompt, LIFE_RESPONSE_SCHEMA } from './prompts/lifePrompt.js';
 import { createNetwork, advance, interventionInputs, snapshot } from './symptomNetwork.js';
 
 export const CONTEXT_TURNS = 6;
@@ -87,7 +88,7 @@ export async function generatePatientReply(generate, { patient, history, rapport
   const neuroticism = typeof patient.personalityDomains?.N === 'number' ? patient.personalityDomains.N / 10 : 0.5;
   const system = buildPatientSystemPrompt(
     patient,
-    resolvePhase(exchange),
+    resolvePhase(exchange, patient.sessionNumber || 1),
     resolveSessionPressure(timing.remainingRatio, timing.isFinalMessage),
     rapport,
     insight,
@@ -140,4 +141,19 @@ export async function generateStories(generate, patient){
   try { parsed = JSON.parse(text); } catch(e){ throw new Error('Resposta do Gemini não é um JSON válido.'); }
   if(!parsed || !Array.isArray(parsed.stories) || !parsed.stories.length) throw new Error('Resposta do Gemini sem histórias válidas.');
   return parsed.stories;
+}
+
+// Present-life layer (prompts/lifePrompt.js). Needs the stories, so the life
+// stays coherent with the biography.
+export async function generateLife(generate, patient){
+  const data = await generate({
+    contents: [{ parts: [{ text: buildLifePrompt(patient) }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: LIFE_RESPONSE_SCHEMA }
+  });
+  const text = responseText(data);
+  if(!text) throw new Error('O Gemini não retornou a vida atual do paciente.');
+  let life;
+  try { life = JSON.parse(text); } catch(e){ throw new Error('Resposta do Gemini não é um JSON válido.'); }
+  if(!life || typeof life.teoriaLeiga !== 'string') throw new Error('Vida atual do paciente incompleta.');
+  return life;
 }

@@ -49,9 +49,9 @@ Perfil do personagem:
 - Funcionalidade por área (escala 0-10): ${functionalSummary}
 
 Todas as histórias devem ser coerentes com a escolaridade, classe social e idade do personagem: acontecimentos reais, problemas relevantes ao contexto dele, linguagem apropriada. Gere exatamente estas histórias, como fragmentos narrativos que o personagem poderia contar em primeira pessoa durante uma consulta:
-- 2 histórias de categoria "infancia" (contexto familiar/formativo)
+- 1 a 2 histórias de categoria "infancia" (contexto familiar/formativo)
 - 2 a 3 histórias de categoria "relacionamentos" (amizades, família atual, relacionamento amoroso)
-- 2 a 3 histórias de categoria "cotidiano" (triviais, ligadas ao hobby/ocupação, sem relação direta com qualquer diagnóstico - servem para criar rapport)
+- 2 a 3 histórias de categoria "cotidiano" (ligadas ao trabalho, ao hobby e à rotina, sem relação direta com qualquer diagnóstico)
 - 1 a 2 histórias de categoria "motivo_consulta" (o incidente/gatilho concreto que levou o personagem a esta consulta, coerente com "${ch.reasonForFirstVisit}")
 - 2 histórias de categoria "nucleo_oculto" (material mais reservado, coerente com a tendência de psicopatologia hereditária informada; se a tendência for "Nenhuma", baseie-se em dificuldades psicológicas comuns e coerentes com os traços de personalidade/funcionalidade informados, sem inventar um transtorno)
 

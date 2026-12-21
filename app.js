@@ -1,7 +1,7 @@
 // Character Population Generator - app.js
 // Runs deferred after DOM parsing
 
-import { generateStories } from './sessionEngine.js';
+import { generateStories, generateLife } from './sessionEngine.js';
 import { buildSessionPatient, personalityDomainSummary as profileDomainSummary, personalityDomainScores as profileDomainScores, functionalSummary as profileFunctionalSummary } from './patientProfile.js';
 import { OPENING_MODES, RAPPORT_INITIAL } from './prompts/chatPrompt.js';
 import { getSessionMinutes, setSessionMinutes, clampSessionMinutes } from './settings.js';
@@ -280,12 +280,17 @@ const personalityDomainSummary = p => profileDomainSummary(personalityTraits, p)
 const personalityDomainScores = p => profileDomainScores(personalityTraits, p);
 const functionalSummary = f => profileFunctionalSummary(functionalTraits, f);
 
+function promptProfile(ch){
+  return { ...ch, personalitySummary: personalityDomainSummary(ch.personality), functionalSummary: functionalSummary(ch.functional) };
+}
+
 function fetchGeneratedStories(ch){
-  return generateStories(generateContent, {
-    ...ch,
-    personalitySummary: personalityDomainSummary(ch.personality),
-    functionalSummary: functionalSummary(ch.functional)
-  });
+  return generateStories(generateContent, promptProfile(ch));
+}
+
+// The present-life layer needs the stories, so it always comes after them.
+function fetchGeneratedLife(ch){
+  return generateLife(generateContent, promptProfile(ch));
 }
 
 // Patient chat handoff ------------------------------------------------------
@@ -324,7 +329,7 @@ function openChatTab(ch, targetWindow = null){
 // the session. Throws so the card can show what went wrong.
 async function attendPatient(ch){
   if(!getGeminiApiKey()){ openSettingsModal('apiKey'); return; }
-  const ready = ch.stories && ch.stories.length;
+  const ready = ch.stories && ch.stories.length && ch.life;
   const tab = window.open('', '_blank');
   if(!tab) throw new Error('o navegador bloqueou a nova aba. Permita pop-ups para este site.');
   if(!ready){
@@ -333,7 +338,9 @@ async function attendPatient(ch){
       tab.document.body.innerHTML = '<p style="font:16px system-ui,sans-serif;color:#4c5c63;margin:40px">Preparando o paciente para a sessão…</p>';
     } catch(e){ /* cross-origin blank page: nothing to show */ }
     try {
-      ch.stories = await fetchGeneratedStories(ch);
+      if(!ch.stories || !ch.stories.length) ch.stories = await fetchGeneratedStories(ch);
+      // Patients prepared before the present-life layer get it now.
+      if(!ch.life) ch.life = await fetchGeneratedLife(ch);
     } catch(err){
       tab.close();
       throw err;
@@ -507,6 +514,29 @@ function hideTooltip(){ tooltip.style.display='none'; }
 
 let currentProfileCharacter = null;
 
+const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Teacher's view of the present-life layer, including the answer key.
+function lifeSectionHtml(life){
+  const people = list => (list || []).map(p => `${escapeHtml(p.nome)} (${escapeHtml(p.relacao)}${p.idade ? `, ${p.idade}` : ''}): ${escapeHtml(p.comoEsta)}`).join('<br>');
+  const row = (label, value) => value ? `<div class="life-row"><dt>${label}</dt><dd>${value}</dd></div>` : '';
+  return `<section class="profile-section life-section"><h3>Vida atual</h3><dl class="life-list">
+    ${row('Em casa', people(life.casa) || 'Mora sozinho(a)')}
+    ${row('Fora de casa', people(life.pessoasForaDeCasa))}
+    ${row('Rotina', escapeHtml(life.rotina))}
+    ${row('Trabalho', escapeHtml(life.trabalho))}
+    ${row('Dinheiro', escapeHtml(life.dinheiro))}
+    ${row('Saúde e hábitos', escapeHtml(life.saude))}
+    ${row('Situações em aberto', (life.situacoesEmAberto || []).map(x => `<b>${escapeHtml(x.titulo)}</b>: ${escapeHtml(x.detalhe)} <i>(${escapeHtml(x.comoVe)})</i>`).join('<br>'))}
+    ${row('Incidentes recentes', (life.incidentesRecentes || []).map(escapeHtml).join('; '))}
+    ${row('Teoria do paciente', escapeHtml(life.teoriaLeiga))}
+    ${row('Como chegou', escapeHtml(life.motivoDaBusca))}
+    ${row('Expectativa', escapeHtml(life.expectativa))}
+    ${row('Evita falar de', (life.assuntosQueEvita || []).map(escapeHtml).join('; '))}
+    ${row('Ponto cego (gabarito)', escapeHtml(life.pontoCego))}
+  </dl></section>`;
+}
+
 function showProfile(ch){
   currentProfileCharacter = ch;
   const profileDiv = document.getElementById('profile');
@@ -549,6 +579,7 @@ function showProfile(ch){
     html += '<p class="small">Clique no ícone ao lado do ID do personagem para gerar histórias com o Gemini.</p>';
   }
   html += '</section>';
+  if(ch.life) html += lifeSectionHtml(ch.life);
   profileDiv.innerHTML = html;
   profileModal.hidden = false;
   document.body.classList.add('modal-open');
@@ -583,6 +614,7 @@ async function triggerStoryGeneration(ch){
   if(currentProfileCharacter === ch){ showProfile(ch); scrollToStoriesSection(); }
   try {
     ch.stories = await fetchGeneratedStories(ch);
+    ch.life = await fetchGeneratedLife(ch);
   } catch(err){
     ch.storiesError = (err && err.message) || 'Erro ao gerar histórias.';
   }
