@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildInnerDirective, buildSpeechDirective, sanitizeInner, sizeFor, willingnessTendency, describeInnerForReview } from '../prompts/innerPrompt.js';
+import { buildInnerDirective, buildSpeechDirective, sanitizeInner, settleInner, sizeFor, willingnessTendency, describeInnerForReview } from '../prompts/innerPrompt.js';
 import { generatePatientTurn, countWords, runTurn } from '../sessionEngine.js';
 import { speechProfile, turnDirective } from '../patientDesign.js';
 import { readFileSync } from 'node:fs';
 
 const wrap = obj => ({ candidates: [{ content: { parts: [{ text: typeof obj === 'string' ? obj : JSON.stringify(obj) }] } }] });
-const INNER = { entendeu: 'quer saber se eu durmo', sente: 'vergonha', quer: 'mudar de assunto', vaiContar: 'que acordo cedo', vaiGuardar: 'o vinho', vontadeDeFalar: 'quase nada' };
+const INNER = { entendeu: 'quer saber se eu durmo', sente: 'vergonha', quer: 'mudar de assunto', vaiContar: 'que acordo cedo', vaiGuardar: 'o vinho', vontadeDeFalar: 'quase nada', outraLeitura: 'quer saber se eu cochilo de tarde' };
 
 function patient(){
   const base = JSON.parse(readFileSync(new URL('../avaliacao/pacientes.json', import.meta.url)))[0];
@@ -35,12 +35,19 @@ test('speech size follows the decision, with a hard maximum', () => {
   assert.equal(sizeFor({ vontadeDeFalar: 'normal' }, { level: 'media', mode: 'monossilabo' }).max, 8);
 });
 
-test('the misunderstanding mode becomes a decision in the inner step', () => {
-  const text = buildInnerDirective({ level: 'media', mode: 'entender_outra_coisa' }, [INNER]);
-  assert.match(text, /entende a pergunta de um jeito diferente/);
+test('the misreading and the amount of talk are settled by the code', () => {
+  const s1 = settleInner(sanitizeInner(INNER), { level: 'longa', mode: 'entender_outra_coisa' });
+  assert.equal(s1.entendeu, 'quer saber se eu cochilo de tarde');
+  assert.equal(s1.entendeuOutraCoisa, true);
+  assert.equal(s1.vontadeDeFalar, 'bastante');
+  assert.equal(s1.escolhaDoModelo, 'quase nada');
+  const s2 = settleInner(sanitizeInner(INNER), { level: 'media', mode: null });
+  assert.equal(s2.entendeu, 'quer saber se eu durmo');
+  const text = buildInnerDirective({ level: 'media', mode: 'devolver_pergunta' }, [INNER]);
+  assert.match(text, /o que o psicólogo acha/);
   assert.match(text, /Guardou: o vinho/);
-  const speech = buildSpeechDirective(INNER, { level: 'media', tic: null }, { tics: ['sabe'] });
-  assert.match(speech, /Responda ao que VOCÊ entendeu/);
+  const speech = buildSpeechDirective(s1, { level: 'longa', tic: null }, { tics: ['sabe'] });
+  assert.match(speech, /não percebe que o psicólogo quis dizer outra coisa/);
   assert.match(speech, /Não use "sabe"/);
 });
 
@@ -74,7 +81,7 @@ test('a failed inner step falls back to the plain directive', async () => {
 });
 
 test('a reply far over its maximum gets one more try, and the shorter stays', async () => {
-  const long = Array.from({ length: 40 }, () => 'palavra').join(' ');
+  const long = Array.from({ length: 400 }, () => 'palavra').join(' ');
   const answers = [wrap(INNER), wrap({ reply: long }), wrap({ reply: 'Durmo mal.' })];
   const generate = async () => answers.shift();
   const { reply } = await generatePatientTurn(generate, { patient: patient(), history: [{ role: 'user', text: 'Dorme bem?' }], rapport: 0.5, symptoms: null, timing: { remainingRatio: 1, isFinalMessage: false } });

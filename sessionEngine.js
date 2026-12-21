@@ -18,7 +18,7 @@ import { buildLifePrompt, LIFE_RESPONSE_SCHEMA } from './prompts/lifePrompt.js';
 import { buildSessionSummaryPrompt, SESSION_SUMMARY_SCHEMA, buildIntervalPrompt, INTERVAL_SCHEMA } from './prompts/casePrompt.js';
 import { advanceCase, scoreMeasures, mulberry32, seedFrom } from './caseEngine.js';
 import { speechProfile, turnDirective } from './patientDesign.js';
-import { INNER_RESPONSE_SCHEMA, buildInnerDirective, buildSpeechDirective, sanitizeInner, sizeFor } from './prompts/innerPrompt.js';
+import { INNER_RESPONSE_SCHEMA, buildInnerDirective, buildSpeechDirective, sanitizeInner, settleInner, sizeFor } from './prompts/innerPrompt.js';
 import { createNetwork, advance, interventionInputs, snapshot } from './symptomNetwork.js';
 
 export const CONTEXT_TURNS = 6;
@@ -119,7 +119,7 @@ export async function generatePatientTurn(generate, { patient, history, rapport,
         generationConfig: { responseMimeType: 'application/json', responseSchema: INNER_RESPONSE_SCHEMA }
       });
       const raw = responseText(data);
-      inner = raw ? sanitizeInner(JSON.parse(raw)) : null;
+      inner = raw ? settleInner(sanitizeInner(JSON.parse(raw)), directive) : null;
     } catch(err){
       if(typeof console !== 'undefined') console.warn('Pensamento do paciente falhou:', err);
       inner = null;
@@ -134,13 +134,13 @@ export async function generatePatientTurn(generate, { patient, history, rapport,
   };
   const limit = inner ? sizeFor(inner, directive).max : (directive ? directive.max : Infinity);
   // One automatic retry: an empty or unreadable answer is usually a one-off.
-  // A reply far over its maximum gets one more try, and the shorter one stays.
+  // A reply well over its maximum gets one more try, and the shorter one stays.
   let reply = '';
   for(let attempt = 0; attempt < 2 && !reply; attempt++){
     reply = parsePatientReply(responseText(await generate(request)));
   }
   if(!reply) throw new Error('O paciente não conseguiu responder.');
-  if(countWords(reply) > limit * 1.5){
+  if(countWords(reply) > limit * 1.3){
     try {
       const again = parsePatientReply(responseText(await generate(request)));
       if(again && countWords(again) < countWords(reply)) reply = again;

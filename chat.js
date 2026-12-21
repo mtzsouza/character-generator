@@ -381,7 +381,7 @@ function innerThoughtsHtml(list){
   if(!Array.isArray(list) || !list.length) return '';
   const items = list.map(t => `<li>
       <p class="thought-question">Você: “${escapeText(t.fala)}”</p>
-      <p><strong>Entendeu:</strong> ${escapeText(t.inner.entendeu)}</p>
+      <p><strong>Entendeu:</strong> ${escapeText(t.inner.entendeu)}${t.inner.entendeuOutraCoisa ? ' <em>(entendeu outra coisa)</em>' : ''}</p>
       <p><strong>Sentia:</strong> ${escapeText(t.inner.sente)} · <strong>Queria:</strong> ${escapeText(t.inner.quer)}</p>
       ${t.inner.vaiGuardar ? `<p><strong>Guardou:</strong> ${escapeText(t.inner.vaiGuardar)}</p>` : ''}
     </li>`).join('');

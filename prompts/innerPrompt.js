@@ -26,14 +26,14 @@ export const INNER_RESPONSE_SCHEMA = {
     quer: { type: 'STRING', description: 'O que você quer conseguir com a sua resposta (ser entendido, mudar de assunto, agradar, não parecer fraco, pedir ajuda...)' },
     vaiContar: { type: 'STRING', description: 'O que você vai contar' },
     vaiGuardar: { type: 'STRING', description: 'O que você pensou mas não vai dizer, e por quê; vazio se não guarda nada' },
-    vontadeDeFalar: { type: 'STRING', enum: WILLINGNESS, description: 'Quanto você está com vontade de falar agora' }
+    vontadeDeFalar: { type: 'STRING', enum: WILLINGNESS, description: 'Quanto você está com vontade de falar agora' },
+    outraLeitura: { type: 'STRING', description: 'Uma outra forma, diferente da sua, de entender a última fala do psicólogo: mais ao pé da letra, só sobre uma parte dela, ou ligada a outro assunto da sua vida. Em uma frase.' }
   },
-  required: ['entendeu', 'sente', 'quer', 'vaiContar', 'vaiGuardar', 'vontadeDeFalar']
+  required: ['entendeu', 'sente', 'quer', 'vaiContar', 'vaiGuardar', 'vontadeDeFalar', 'outraLeitura']
 };
 
 // What the sampled answer mode means as a decision, not as a style.
 const MODE_DECISIONS = {
-  entender_outra_coisa: 'Desta vez você entende a pergunta de um jeito diferente do que o psicólogo quis dizer: ao pé da letra, ou ligada a outra coisa que está na sua cabeça. Escreva em "entendeu" esse seu entendimento, sem saber que ele está errado.',
   monossilabo: 'Desta vez você quase não quer falar: vontadeDeFalar é "quase nada".',
   devolver_pergunta: 'Desta vez você quer saber o que o psicólogo acha, mais do que responder: em "quer", diga o que você quer saber dele.',
   minimizar: 'Desta vez você quer mostrar que não é nada demais, mesmo contando algo que mostra o contrário.',
@@ -47,8 +47,10 @@ const MODE_DECISIONS = {
   pedir_conselho: 'Desta vez você quer que o psicólogo diga o que você deve fazer.'
 };
 
-// The sampled length level becomes a tendency, not an order: the patient can
-// move one step if the subject touches them.
+// The sampled length level decides how much the patient talks. In the first
+// real run the model, left to choose, picked "pouco" for 79% of the answers and
+// never "quase nada": every patient became the same guarded one. Its choice is
+// kept for the report only.
 export function willingnessTendency(directive){
   const key = directive && directive.level;
   if(key === 'muito_curta') return directive.words <= 8 ? 'quase nada' : 'pouco';
@@ -70,7 +72,7 @@ export function buildInnerDirective(directive, previous = []){
   return `ANTES DE RESPONDER (ninguém vê isto):
 Você ainda não vai falar. Primeiro decida, por dentro, como a pessoa que você é, a partir da última fala do psicólogo.
 - Pense como você pensa de verdade, não como um bom paciente. Você não precisa ajudar o psicólogo.
-- Agora você tende a querer falar "${tendency}". Pode mudar um passo se o assunto mexe com você, se é algo que você evita, ou se é um assunto que você gosta de contar.${decision}
+- Agora você está com vontade de falar "${tendency}".${decision}
 - Se o psicólogo perguntou algo sério sobre risco ou segurança, entenda a pergunta como ela é.${describePrevious(previous)}
 Responda só com o JSON pedido, em português.`;
 }
@@ -81,12 +83,27 @@ export function sanitizeInner(raw){
   const inner = {
     entendeu: text(raw.entendeu), sente: text(raw.sente), quer: text(raw.quer),
     vaiContar: text(raw.vaiContar), vaiGuardar: text(raw.vaiGuardar),
-    vontadeDeFalar: WILLINGNESS.includes(raw.vontadeDeFalar) ? raw.vontadeDeFalar : 'normal'
+    vontadeDeFalar: WILLINGNESS.includes(raw.vontadeDeFalar) ? raw.vontadeDeFalar : 'normal',
+    outraLeitura: text(raw.outraLeitura)
   };
   return inner.entendeu && inner.vaiContar ? inner : null;
 }
 
 // Hard maximum, in words, for each willingness. "normal" keeps the sampled level.
+// What the code decides on top of the model's plan. Asked to misunderstand on
+// purpose, the model still understood correctly (14 of 14 times); asked for
+// "another way to read it", it writes one easily. So the misreading comes from
+// that field, and the amount of talk from the sampled level.
+export function settleInner(inner, directive){
+  if(!inner) return inner;
+  const settled = { ...inner, vontadeDeFalar: willingnessTendency(directive), escolhaDoModelo: inner.vontadeDeFalar };
+  if(directive.mode === 'entender_outra_coisa' && inner.outraLeitura){
+    settled.entendeu = inner.outraLeitura;
+    settled.entendeuOutraCoisa = true;
+  }
+  return settled;
+}
+
 export function sizeFor(inner, directive){
   const level = LENGTH_LEVELS.find(l => l.key === directive.level) || LENGTH_LEVELS[2];
   if(directive.mode === 'monossilabo' || inner.vontadeDeFalar === 'quase nada') return { text: 'de uma a seis palavras, como quem não quer conversa', max: 8 };
@@ -110,7 +127,7 @@ export function buildSpeechDirective(inner, directive, profile){
 - Não vai contar: ${inner.vaiGuardar || 'nada em especial'}
 
 PARA ESTA RESPOSTA (vale mais do que qualquer orientação de tamanho acima):
-- Fale a partir do que você pensou. Responda ao que VOCÊ entendeu, mesmo que não seja exatamente o que foi perguntado.
+- Fale a partir do que você pensou. Responda ao que VOCÊ entendeu, mesmo que não seja exatamente o que foi perguntado.${inner.entendeuOutraCoisa ? '\n- Você entendeu a fala desse jeito e não percebe que o psicólogo quis dizer outra coisa: responda só a isso, com naturalidade, sem perguntar o que ele quis dizer.' : ''}
 - Tamanho: ${size.text}, no máximo ${size.max} palavras. Quando chegar aí, pare.
 - Não diga o que decidiu guardar e não narre o que pensou.${ticLine ? `\n- ${ticLine}` : ''}
 - Se o psicólogo perguntou algo sério sobre risco ou segurança, responda com sinceridade, sem desvio.`;
@@ -125,7 +142,7 @@ export function describeInnerForReview(history){
     n++;
     if(!m.inner) continue;
     const i = m.inner;
-    lines.push(`Resposta ${n}: entendeu "${i.entendeu}"; sentia ${i.sente}; queria ${i.quer}; guardou ${i.vaiGuardar || 'nada'}; vontade de falar: ${i.vontadeDeFalar}.`);
+    lines.push(`Resposta ${n}: entendeu "${i.entendeu}"${i.entendeuOutraCoisa ? ' (entendeu outra coisa)' : ''}; sentia ${i.sente}; queria ${i.quer}; guardou ${i.vaiGuardar || 'nada'}; vontade de falar: ${i.vontadeDeFalar}.`);
   }
   return lines.join('\n');
 }

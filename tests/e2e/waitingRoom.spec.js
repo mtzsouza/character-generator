@@ -142,7 +142,7 @@ test('a case continues across sessions', async ({ page, context }) => {
   expect(calls.filter(c => c.kind === 'inner')).toHaveLength(1);
   expect(firstPrompt).toContain('Você entendeu assim: Ela quer saber como eu estou');
   expect(firstPrompt).toContain('Não vai contar: que chorei ontem');
-  expect(firstPrompt).toMatch(/Tamanho: uma frase curta, e pare, no máximo 20 palavras/);
+  expect(firstPrompt).toMatch(/Tamanho: .+, no máximo \d+ palavras/);
 
   // Scales: the patient fills them in.
   await chat.getByRole('button', { name: 'Escalas' }).click();
