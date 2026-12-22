@@ -6,7 +6,7 @@ import { speechProfile, turnDirective } from '../patientDesign.js';
 import { readFileSync } from 'node:fs';
 
 const wrap = obj => ({ candidates: [{ content: { parts: [{ text: typeof obj === 'string' ? obj : JSON.stringify(obj) }] } }] });
-const INNER = { entendeu: 'quer saber se eu durmo', sente: 'vergonha', quer: 'mudar de assunto', vaiContar: 'que acordo cedo', vaiGuardar: 'o vinho', vontadeDeFalar: 'quase nada', outraLeitura: 'quer saber se eu cochilo de tarde' };
+const INNER = { entendeu: 'quer saber se eu durmo', sente: 'vergonha', quer: 'mudar de assunto', vaiContar: 'que acordo cedo', vaiGuardar: 'o vinho', vontadeDeFalar: 'quase nada', outraPergunta: 'Você cochila de tarde?' };
 
 function patient(){
   const base = JSON.parse(readFileSync(new URL('../avaliacao/pacientes.json', import.meta.url)))[0];
@@ -37,7 +37,7 @@ test('speech size follows the decision, with a hard maximum', () => {
 
 test('the misreading and the amount of talk are settled by the code', () => {
   const s1 = settleInner(sanitizeInner(INNER), { level: 'longa', mode: 'entender_outra_coisa' });
-  assert.equal(s1.entendeu, 'quer saber se eu cochilo de tarde');
+  assert.equal(s1.ouviu, 'Você cochila de tarde?');
   assert.equal(s1.entendeuOutraCoisa, true);
   assert.equal(s1.vontadeDeFalar, 'bastante');
   assert.equal(s1.escolhaDoModelo, 'quase nada');
@@ -47,7 +47,7 @@ test('the misreading and the amount of talk are settled by the code', () => {
   assert.match(text, /o que o psicólogo acha/);
   assert.match(text, /Guardou: o vinho/);
   const speech = buildSpeechDirective(s1, { level: 'longa', tic: null }, { tics: ['sabe'] });
-  assert.match(speech, /não percebe que o psicólogo quis dizer outra coisa/);
+  assert.match(speech, /do jeito que ela aparece para você/);
   assert.match(speech, /Não use "sabe"/);
 });
 
@@ -111,4 +111,31 @@ test('a cut-off preparation answer is asked for once more', async () => {
   const life = await generateLife(async () => answers.shift(), patient());
   assert.equal(life.teoriaLeiga, 'é cansaço');
   await assert.rejects(generateLife(async () => wrap('{"x'), patient()), /incompleta/);
+});
+
+test('a misheard question replaces the real one only for the speech step', async () => {
+  const calls = [];
+  const generate = async body => {
+    calls.push(body);
+    if(body.generationConfig.responseSchema.properties.entendeu) return wrap(INNER);
+    return wrap({ reply: 'Não, de tarde eu trabalho.' });
+  };
+  // A patient whose answer modes include the misunderstanding.
+  const all = JSON.parse(readFileSync(new URL('../avaliacao/pacientes.json', import.meta.url)));
+  const base = all.find(x => speechProfile(x).modes.includes('entender_outra_coisa'));
+  assert.ok(base, 'no evaluation patient misunderstands');
+  const p = { ...base, life: { casa: 'mora sozinho', teoriaLeiga: 'é cansaço', conceituacao: null }, stories: [] };
+  const profile = speechProfile(p);
+  let exchange = 1;
+  while(turnDirective(p, profile, { exchange }).mode !== 'entender_outra_coisa' && exchange < 400) exchange++;
+  assert.ok(exchange < 400, 'no misunderstanding turn sampled');
+  const history = [];
+  for(let i = 1; i < exchange; i++) history.push({ role: 'user', text: 'Hum.' }, { role: 'model', text: 'É.' });
+  history.push({ role: 'user', text: 'Como você tem dormido?' });
+  const { inner } = await generatePatientTurn(generate, { patient: p, history, rapport: 0.5, symptoms: null, timing: { remainingRatio: 1, isFinalMessage: false } });
+  assert.equal(inner.entendeuOutraCoisa, true);
+  const speech = calls[calls.length - 1];
+  assert.equal(speech.contents[speech.contents.length - 1].parts[0].text, 'Você cochila de tarde?');
+  assert.equal(calls[0].contents[calls[0].contents.length - 1].parts[0].text, 'Como você tem dormido?');
+  assert.equal(history[history.length - 1].text, 'Como você tem dormido?');
 });

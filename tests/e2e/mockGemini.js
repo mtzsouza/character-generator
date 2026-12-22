@@ -12,7 +12,7 @@ export async function mockGemini(context){
     let kind, answer;
     if(body.systemInstruction && body.generationConfig?.responseSchema?.properties?.entendeu){
       kind = 'inner';
-      answer = { entendeu: 'Ela quer saber como eu estou', sente: 'cansaço', quer: 'não parecer fraco', vaiContar: 'que está difícil', vaiGuardar: 'que chorei ontem', vontadeDeFalar: 'pouco', outraLeitura: 'quer saber do trânsito' };
+      answer = { entendeu: 'Ela quer saber como eu estou', sente: 'cansaço', quer: 'não parecer fraco', vaiContar: 'que está difícil', vaiGuardar: 'que chorei ontem', vontadeDeFalar: 'pouco', outraPergunta: 'Como estava o trânsito?' };
     } else if(body.systemInstruction){
       kind = 'patient';
       answer = { reply: 'Ah... tá difícil, sabe. Nada tem tido graça.' };

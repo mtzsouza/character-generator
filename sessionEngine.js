@@ -127,9 +127,15 @@ export async function generatePatientTurn(generate, { patient, history, rapport,
   }
 
   const closing = inner ? buildSpeechDirective(inner, directive, profile) : (directive ? directive.text : '');
+  // A misheard question: the speech step sees what the patient thinks was
+  // said, so the answer really fits the other question. The history keeps the
+  // real one.
+  const spoken = inner && inner.entendeuOutraCoisa && contents.length && contents[contents.length - 1].role === 'user'
+    ? [...contents.slice(0, -1), { role: 'user', parts: [{ text: inner.ouviu }] }]
+    : contents;
   const request = {
     systemInstruction: { parts: [{ text: system(closing) }] },
-    contents,
+    contents: spoken,
     generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA }
   };
   const limit = inner ? sizeFor(inner, directive).max : (directive ? directive.max : Infinity);

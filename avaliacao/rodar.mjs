@@ -395,7 +395,7 @@ async function mockGenerate(body){
   const text = JSON.stringify(body);
   const wrap = obj => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(obj) }] } }] });
   if(body.systemInstruction && body.generationConfig?.responseSchema?.properties?.entendeu){
-    return wrap({ entendeu: 'quer saber do meu dia', sente: 'cansaço', quer: 'não incomodar', vaiContar: 'o mercado', vaiGuardar: '', vontadeDeFalar: 'pouco', outraLeitura: 'quer saber do mercado' });
+    return wrap({ entendeu: 'quer saber do meu dia', sente: 'cansaço', quer: 'não incomodar', vaiContar: 'o mercado', vaiGuardar: '', vontadeDeFalar: 'pouco', outraPergunta: 'Você foi ao mercado?' });
   }
   if(body.systemInstruction){
     mockCounter++;

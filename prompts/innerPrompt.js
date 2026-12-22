@@ -27,9 +27,9 @@ export const INNER_RESPONSE_SCHEMA = {
     vaiContar: { type: 'STRING', description: 'O que você vai contar' },
     vaiGuardar: { type: 'STRING', description: 'O que você pensou mas não vai dizer, e por quê; vazio se não guarda nada' },
     vontadeDeFalar: { type: 'STRING', enum: WILLINGNESS, description: 'Quanto você está com vontade de falar agora' },
-    outraLeitura: { type: 'STRING', description: 'Uma outra forma, diferente da sua, de entender a última fala do psicólogo: mais ao pé da letra, só sobre uma parte dela, ou ligada a outro assunto da sua vida. Em uma frase.' }
+    outraPergunta: { type: 'STRING', description: 'Reescreva a última fala do psicólogo como uma pessoa distraída poderia ter ouvido: uma pergunta ou frase curta, dita pelo psicólogo, mais ao pé da letra, só sobre uma palavra dela, ou puxada para outro assunto da sua vida. Exemplos inventados: "Como você tem dormido?" vira "Que horas você vai dormir?"; "O que você espera da terapia?" vira "Quanto tempo dura a terapia?". Não interprete a intenção dele: escreva a fala que a pessoa acha que ouviu.' }
   },
-  required: ['entendeu', 'sente', 'quer', 'vaiContar', 'vaiGuardar', 'vontadeDeFalar', 'outraLeitura']
+  required: ['entendeu', 'sente', 'quer', 'vaiContar', 'vaiGuardar', 'vontadeDeFalar', 'outraPergunta']
 };
 
 // What the sampled answer mode means as a decision, not as a style.
@@ -84,21 +84,24 @@ export function sanitizeInner(raw){
     entendeu: text(raw.entendeu), sente: text(raw.sente), quer: text(raw.quer),
     vaiContar: text(raw.vaiContar), vaiGuardar: text(raw.vaiGuardar),
     vontadeDeFalar: WILLINGNESS.includes(raw.vontadeDeFalar) ? raw.vontadeDeFalar : 'normal',
-    outraLeitura: text(raw.outraLeitura)
+    outraPergunta: text(raw.outraPergunta)
   };
   return inner.entendeu && inner.vaiContar ? inner : null;
 }
 
 // Hard maximum, in words, for each willingness. "normal" keeps the sampled level.
 // What the code decides on top of the model's plan. Asked to misunderstand on
-// purpose, the model still understood correctly (14 of 14 times); asked for
-// "another way to read it", it writes one easily. So the misreading comes from
-// that field, and the amount of talk from the sampled level.
+// purpose, the model still understood correctly (14 of 14 times). Asked for
+// "another way to read it", it wrote a deeper reading of the intention, and the
+// answer still fit the real question. So it now writes the question a
+// distracted person thinks they heard, and the speech step is shown that
+// question in place of the real one (sessionEngine.js).
 export function settleInner(inner, directive){
   if(!inner) return inner;
   const settled = { ...inner, vontadeDeFalar: willingnessTendency(directive), escolhaDoModelo: inner.vontadeDeFalar };
-  if(directive.mode === 'entender_outra_coisa' && inner.outraLeitura){
-    settled.entendeu = inner.outraLeitura;
+  if(directive.mode === 'entender_outra_coisa' && inner.outraPergunta){
+    settled.ouviu = inner.outraPergunta;
+    settled.entendeu = `entendeu que a pergunta era: "${inner.outraPergunta}"`;
     settled.entendeuOutraCoisa = true;
   }
   return settled;
@@ -127,7 +130,7 @@ export function buildSpeechDirective(inner, directive, profile){
 - Não vai contar: ${inner.vaiGuardar || 'nada em especial'}
 
 PARA ESTA RESPOSTA (vale mais do que qualquer orientação de tamanho acima):
-- Fale a partir do que você pensou. Responda ao que VOCÊ entendeu, mesmo que não seja exatamente o que foi perguntado.${inner.entendeuOutraCoisa ? '\n- Você entendeu a fala desse jeito e não percebe que o psicólogo quis dizer outra coisa: responda só a isso, com naturalidade, sem perguntar o que ele quis dizer.' : ''}
+- Fale a partir do que você pensou. Responda ao que VOCÊ entendeu, mesmo que não seja exatamente o que foi perguntado.${inner.entendeuOutraCoisa ? '\n- Responda à última fala do psicólogo do jeito que ela aparece para você, com naturalidade, sem perguntar o que ele quis dizer.' : ''}
 - Tamanho: ${size.text}, no máximo ${size.max} palavras. Quando chegar aí, pare.
 - Não diga o que decidiu guardar e não narre o que pensou.${ticLine ? `\n- ${ticLine}` : ''}
 - Se o psicólogo perguntou algo sério sobre risco ou segurança, responda com sinceridade, sem desvio.`;
