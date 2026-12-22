@@ -27,7 +27,7 @@ export const INNER_RESPONSE_SCHEMA = {
     vaiContar: { type: 'STRING', description: 'O que você vai contar' },
     vaiGuardar: { type: 'STRING', description: 'O que você pensou mas não vai dizer, e por quê; vazio se não guarda nada' },
     vontadeDeFalar: { type: 'STRING', enum: WILLINGNESS, description: 'Quanto você está com vontade de falar agora' },
-    outraPergunta: { type: 'STRING', description: 'Reescreva a última fala do psicólogo como uma pessoa distraída poderia ter ouvido: uma pergunta ou frase curta, dita pelo psicólogo, mais ao pé da letra, só sobre uma palavra dela, ou puxada para outro assunto da sua vida. Exemplos inventados: "Como você tem dormido?" vira "Que horas você vai dormir?"; "O que você espera da terapia?" vira "Quanto tempo dura a terapia?". Não interprete a intenção dele: escreva a fala que a pessoa acha que ouviu.' }
+    outraPergunta: { type: 'STRING', description: 'Reescreva a última fala do psicólogo como uma pessoa distraída poderia ter ouvido. Fique no mesmo assunto da fala e mude só o foco: entenda ao pé da letra, pegue só uma parte da frase, ou dê outro sentido a uma palavra. Não invente um assunto novo e não copie exemplos. Escreva a fala que a pessoa acha que ouviu, como se fosse dita pelo psicólogo, não a intenção dele.' }
   },
   required: ['entendeu', 'sente', 'quer', 'vaiContar', 'vaiGuardar', 'vontadeDeFalar', 'outraPergunta']
 };
@@ -95,7 +95,10 @@ export function sanitizeInner(raw){
 // "another way to read it", it wrote a deeper reading of the intention, and the
 // answer still fit the real question. So it now writes the question a
 // distracted person thinks they heard, and the speech step is shown that
-// question in place of the real one (sessionEngine.js).
+// question in place of the real one (sessionEngine.js). With concrete examples
+// in the field description the model copied one verbatim three times and
+// sometimes jumped to an unrelated subject, so the description now keeps the
+// subject and gives no example sentences.
 export function settleInner(inner, directive){
   if(!inner) return inner;
   const settled = { ...inner, vontadeDeFalar: willingnessTendency(directive), escolhaDoModelo: inner.vontadeDeFalar };
