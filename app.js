@@ -1,10 +1,14 @@
 // Character Population Generator - app.js
 // Runs deferred after DOM parsing
 
-import { buildStoriesPrompt, STORIES_RESPONSE_SCHEMA } from './prompts/storyPrompt.js';
+import { generateStories, generateLife } from './sessionEngine.js';
+import { speechProfile, LENGTH_LEVELS, ANSWER_MODES } from './patientDesign.js';
+import { buildSessionPatient, personalityDomainSummary as profileDomainSummary, personalityDomainScores as profileDomainScores, functionalSummary as profileFunctionalSummary } from './patientProfile.js';
 import { OPENING_MODES, RAPPORT_INITIAL } from './prompts/chatPrompt.js';
 import { getSessionMinutes, setSessionMinutes, clampSessionMinutes } from './settings.js';
 import { generateContent, responseText, getGeminiApiKey, setGeminiApiKey } from './gemini.js';
+import { initPatientsView } from './patients.js';
+import { readCase, writeCase, caseKey } from './chatFollowUp.js';
 import { pickAge, pickWeighted as demoPickWeighted, pickEducation, pickSocioeconomic, occupationWeights, sampleInsightLevel } from './demographics.js';
 
 // Trait definitions are loaded from the JSON data files before the app starts.
@@ -274,80 +278,89 @@ const storyCategoryLabels = {
 };
 const disclosureLabels = { facil: 'Fácil', moderado: 'Moderado', reservado: 'Reservado' };
 
-function personalityDomainSummary(p){
-  return personalityTraits.map(trait => {
-    const values = trait.facets.map(facet => p[facet.key]);
-    const avg = values.reduce((a,b)=>a+b,0) / values.length;
-    return `${trait.name}: ${avg.toFixed(1)}`;
-  }).join(', ');
+const personalityDomainSummary = p => profileDomainSummary(personalityTraits, p);
+const personalityDomainScores = p => profileDomainScores(personalityTraits, p);
+const functionalSummary = f => profileFunctionalSummary(functionalTraits, f);
+
+function promptProfile(ch){
+  return { ...ch, personalitySummary: personalityDomainSummary(ch.personality), functionalSummary: functionalSummary(ch.functional) };
 }
 
-// Numeric domain averages, used by the chat to derive the patient's opening
-// disposition from Extroversão.
-function personalityDomainScores(p){
-  return Object.fromEntries(personalityTraits.map(trait => {
-    const values = trait.facets.map(facet => p[facet.key]);
-    return [trait.key, +(values.reduce((a,b)=>a+b,0) / values.length).toFixed(2)];
-  }));
+function fetchGeneratedStories(ch){
+  return generateStories(generateContent, promptProfile(ch));
 }
 
-function functionalSummary(f){
-  return functionalTraits.map(trait => `${trait.name}: ${f[trait.key].toFixed(1)}`).join(', ');
-}
-
-async function fetchGeneratedStories(ch){
-  const data = await generateContent({
-    contents: [{ parts: [{ text: buildStoriesPrompt(ch, personalityDomainSummary(ch.personality), functionalSummary(ch.functional)) }] }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: STORIES_RESPONSE_SCHEMA }
-  });
-  const text = responseText(data);
-  if(!text) throw new Error('O Gemini não retornou conteúdo.');
-  let parsed;
-  try { parsed = JSON.parse(text); } catch(e){ throw new Error('Resposta do Gemini não é um JSON válido.'); }
-  if(!parsed || !Array.isArray(parsed.stories) || !parsed.stories.length) throw new Error('Resposta do Gemini sem histórias válidas.');
-  return parsed.stories;
+// The present-life layer needs the stories, so it always comes after them.
+function fetchGeneratedLife(ch){
+  return generateLife(generateContent, promptProfile(ch));
 }
 
 // Patient chat handoff ------------------------------------------------------
 // The chat runs in its own tab and must never see the rest of the population,
 // so only this one character's data is written to the session entry it reads.
-function openChatTab(ch){
+// `targetWindow` lets a caller open the tab synchronously on click (so popup
+// blockers allow it) and only point it at the chat once the case is ready.
+function openChatTab(ch, targetWindow = null){
   if(!ch.stories || !ch.stories.length) return;
   // The chat tab has no settings UI, so the key must be configured here first.
-  if(!getGeminiApiKey()){ openSettingsModal('apiKey'); return; }
+  if(!getGeminiApiKey()){ if(targetWindow) targetWindow.close(); openSettingsModal('apiKey'); return; }
   const sessionId = `${ch.id}-${Date.now()}`;
-  const patient = {
-    id: ch.id,
-    name: ch.name,
-    gender: ch.gender,
-    ageRange: ch.ageRange,
-    age: ch.age,
-    education: ch.education,
-    socioeconomic: ch.socioeconomic,
-    occupation: ch.occupation,
-    hobby: ch.hobby,
-    sexualOrientation: ch.sexualOrientation,
-    physicalHealth: ch.physicalHealth,
-    hereditaryPsychopathologyTendencies: ch.hereditaryPsychopathologyTendencies,
-    communicationStyle: ch.communicationStyle,
-    communicationRegion: ch.communicationRegion,
-    reasonForFirstVisit: ch.reasonForFirstVisit,
-    personalitySummary: personalityDomainSummary(ch.personality),
-    personalityDomains: personalityDomainScores(ch.personality),
-    functionalSummary: functionalSummary(ch.functional),
+  const patient = buildSessionPatient(ch, {
+    personalityTraits, functionalTraits,
     // Drawn per session, so reopening the same patient gives a different opening.
     openingMode: OPENING_MODES[Math.floor(Math.random() * OPENING_MODES.length)].key,
-    durationMinutes: getSessionMinutes(),
-    rapport: ch.rapport,
-    stories: ch.stories
-  };
+    durationMinutes: getSessionMinutes()
+  });
   try {
     localStorage.setItem(`chatSession:${sessionId}`, JSON.stringify(patient));
   } catch(e){
+    if(targetWindow) targetWindow.close();
     alert('Não foi possível abrir a conversa: armazenamento do navegador indisponível.');
     return;
   }
-  window.open(`chat.html?session=${encodeURIComponent(sessionId)}`, '_blank', 'noopener');
+  // A new first session starts (or restarts) the case.
+  writeCase({ characterId: ch.id, current: sessionId, sessions: [{ numero: 1, sessionId }], updatedAt: new Date().toISOString() });
+  navigateTo(`chat.html?session=${encodeURIComponent(sessionId)}`, targetWindow);
+}
+
+function navigateTo(url, targetWindow){
+  if(targetWindow){
+    targetWindow.opener = null;
+    targetWindow.location.href = url;
+  } else {
+    window.open(url, '_blank', 'noopener');
+  }
+}
+
+// Waiting room "Atender": prepares the case (stories) when needed, then opens
+// the session. Throws so the card can show what went wrong.
+async function attendPatient(ch){
+  if(!getGeminiApiKey()){ openSettingsModal('apiKey'); return; }
+  // A case in progress continues where it is: its current session.
+  const record = readCase(ch.id);
+  if(record && record.current && localStorage.getItem(`chatSession:${record.current}`)){
+    navigateTo(`chat.html?session=${encodeURIComponent(record.current)}`, null);
+    return;
+  }
+  const ready = ch.stories && ch.stories.length && ch.life;
+  const tab = window.open('', '_blank');
+  if(!tab) throw new Error('o navegador bloqueou a nova aba. Permita pop-ups para este site.');
+  if(!ready){
+    try {
+      tab.document.title = 'Preparando paciente';
+      tab.document.body.innerHTML = '<p style="font:16px system-ui,sans-serif;color:#4c5c63;margin:40px">Preparando o paciente para a sessão…</p>';
+    } catch(e){ /* cross-origin blank page: nothing to show */ }
+    try {
+      if(!ch.stories || !ch.stories.length) ch.stories = await fetchGeneratedStories(ch);
+      // Patients prepared before the present-life layer get it now.
+      if(!ch.life) ch.life = await fetchGeneratedLife(ch);
+    } catch(err){
+      tab.close();
+      throw err;
+    }
+    savePopulation();
+  }
+  openChatTab(ch, tab);
 }
 
 // Neuroticism facets are scored so that higher = more anxiety, hostility, depression,
@@ -385,15 +398,44 @@ function genCharacter(idNum){
   return {id, name: pickName(gender), gender, ageRange, age, education, socioeconomic, occupation: pickWeighted(occupationPool, occWeights), hobby: pickTrait('hobby'), sexualOrientation: pickTrait('sexualOrientation'), physicalHealth: pickTrait('physicalHealth'), hereditaryPsychopathologyTendencies: pickTrait('hereditaryPsychopathologyTendencies'), communicationStyle: pickTrait('communicationStyle'), communicationRegion: pickTrait('communicationRegion'), reasonForFirstVisit: pickTrait('reasonForFirstVisit'), personality:p, functional:f, personalityAvg:pAvg, functionalAvg:fAvg, insight_level, rapport:RAPPORT_INITIAL};
 }
 
+// Characters that already have stories are kept in place: their case has been
+// prepared (and maybe attended), so regenerating should not throw that away.
 function generatePopulation(n){
+  const previous = state.characters;
   state.characters = [];
-  for(let i=1;i<=n;i++) state.characters.push(genCharacter(i));
+  for(let i=1;i<=n;i++){
+    const kept = previous[i-1];
+    state.characters.push(kept && kept.stories && kept.stories.length ? kept : genCharacter(i));
+  }
   state.generated = true;
   renderAll();
 }
 
+// Population persistence ----------------------------------------------------
+// Kept in localStorage so the waiting room survives a reload, stories included.
+const POPULATION_KEY = 'population:v1';
+let saveHandle = null;
+function savePopulation(){
+  clearTimeout(saveHandle);
+  saveHandle = setTimeout(() => {
+    try {
+      const clean = state.characters.map(({ storiesLoading, storiesError, ...ch }) => ch);
+      localStorage.setItem(POPULATION_KEY, JSON.stringify({ generated: !!state.generated, characters: clean }));
+    } catch(e){ /* storage full or unavailable: the population lives only in memory */ }
+  }, 250);
+}
+function loadPopulation(){
+  try {
+    const saved = JSON.parse(localStorage.getItem(POPULATION_KEY) || 'null');
+    if(saved && Array.isArray(saved.characters) && saved.characters.length) return saved;
+  } catch(e){ /* corrupt entry: start fresh */ }
+  return null;
+}
+
 // SVG helpers
 const scatterSVG = document.getElementById('scatterPlot');
+const generatorView = document.getElementById('view-gerador');
+let patientsView = null; // set once the waiting room is initialised
 // Zoom state applied to points group only
 let pointsGroup = null;
 let pointSize = 4; // visible point radius (configurable)
@@ -455,8 +497,7 @@ function renderScatter2D(svg){
     const c = document.createElementNS('http://www.w3.org/2000/svg','circle');
     c.setAttribute('cx',x); c.setAttribute('cy',y); c.setAttribute('r', pointSize);
     c.dataset.idx = idx;
-    const hue = 200 - (ch.personalityAvg/10)*100;
-    c.setAttribute('fill', `hsl(${hue} 70% 45%)`);
+    // Colour comes from the stylesheet (.points-group .point).
     c.setAttribute('class','point');
     c.style.cursor='pointer';
     c.addEventListener('mousemove', (ev)=>{ showTooltip(ev, ch.id); });
@@ -485,6 +526,47 @@ function showTooltip(ev, text){
 function hideTooltip(){ tooltip.style.display='none'; }
 
 let currentProfileCharacter = null;
+
+const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Teacher's view of the present-life layer, including the answer key.
+function speechHtml(ch){
+  const sp = speechProfile(ch);
+  const level = LENGTH_LEVELS.find(l => l.key === sp.length);
+  return `<h3>Jeito de falar (sorteado)</h3><dl class="life-list">
+    <div class="life-row"><dt>Tamanho das falas</dt><dd>${level.label} (${level.min} a ${level.max} palavras)</dd></div>
+    <div class="life-row"><dt>Organização da fala</dt><dd>${Math.round(sp.coherence * 100)}%</dd></div>
+    <div class="life-row"><dt>Jeitos de responder</dt><dd>${sp.modes.map(k => ANSWER_MODES[k].label).join('; ')}</dd></div>
+    <div class="life-row"><dt>Palavras frequentes</dt><dd>${sp.tics.join(', ')}</dd></div>
+  </dl>`;
+}
+
+function lifeSectionHtml(life, ch){
+  const people = list => (list || []).map(p => `${escapeHtml(p.nome)} (${escapeHtml(p.relacao)}${p.idade ? `, ${p.idade}` : ''}): ${escapeHtml(p.comoEsta)}`).join('<br>');
+  const row = (label, value) => value ? `<div class="life-row"><dt>${label}</dt><dd>${value}</dd></div>` : '';
+  return `<section class="profile-section life-section"><h3>Vida atual</h3><dl class="life-list">
+    ${row('Em casa', people(life.casa) || 'Mora sozinho(a)')}
+    ${row('Fora de casa', people(life.pessoasForaDeCasa))}
+    ${row('Rotina', escapeHtml(life.rotina))}
+    ${row('Trabalho', escapeHtml(life.trabalho))}
+    ${row('Dinheiro', escapeHtml(life.dinheiro))}
+    ${row('Saúde e hábitos', escapeHtml(life.saude))}
+    ${row('Situações em aberto', (life.situacoesEmAberto || []).map(x => `<b>${escapeHtml(x.titulo)}</b>: ${escapeHtml(x.detalhe)} <i>(${escapeHtml(x.comoVe)})</i>`).join('<br>'))}
+    ${row('Incidentes recentes', (life.incidentesRecentes || []).map(escapeHtml).join('; '))}
+    ${row('Teoria do paciente', escapeHtml(life.teoriaLeiga))}
+    ${row('Como chegou', escapeHtml(life.motivoDaBusca))}
+    ${row('Expectativa', escapeHtml(life.expectativa))}
+    ${row('Evita falar de', (life.assuntosQueEvita || []).map(escapeHtml).join('; '))}
+    ${row('Ponto cego (gabarito)', escapeHtml(life.pontoCego))}
+  </dl>${life.conceituacao ? `<h3>Conceituação cognitiva (gabarito)</h3><dl class="life-list">
+    ${row('Crença central', escapeHtml(life.conceituacao.crencaCentral))}
+    ${row('Origem', escapeHtml(life.conceituacao.origem))}
+    ${row('Regras', (life.conceituacao.regras || []).map(escapeHtml).join('<br>'))}
+    ${row('Estratégias', (life.conceituacao.estrategias || []).map(escapeHtml).join('<br>'))}
+    ${row('Pensamentos automáticos', (life.conceituacao.pensamentosAutomaticos || []).map(escapeHtml).join('<br>'))}
+    ${row('Onde aparece hoje', (life.conceituacao.comoApareceHoje || []).map(escapeHtml).join('<br>'))}
+  </dl>` : ''}${speechHtml(ch)}</section>`;
+}
 
 function showProfile(ch){
   currentProfileCharacter = ch;
@@ -528,6 +610,7 @@ function showProfile(ch){
     html += '<p class="small">Clique no ícone ao lado do ID do personagem para gerar histórias com o Gemini.</p>';
   }
   html += '</section>';
+  if(ch.life) html += lifeSectionHtml(ch.life, ch);
   profileDiv.innerHTML = html;
   profileModal.hidden = false;
   document.body.classList.add('modal-open');
@@ -562,16 +645,22 @@ async function triggerStoryGeneration(ch){
   if(currentProfileCharacter === ch){ showProfile(ch); scrollToStoriesSection(); }
   try {
     ch.stories = await fetchGeneratedStories(ch);
+    ch.life = await fetchGeneratedLife(ch);
   } catch(err){
     ch.storiesError = (err && err.message) || 'Erro ao gerar histórias.';
   }
   ch.storiesLoading = false;
   if(generateStoriesBtn) generateStoriesBtn.disabled = false;
   if(currentProfileCharacter === ch) showProfile(ch);
+  renderAll();
 }
 
+// The scatter plot measures its container, so it is only drawn while the
+// generator view is visible; switching to that view redraws it.
 function renderAll(){
-  renderScatter2D(scatterSVG);
+  if(!generatorView.hidden) renderScatter2D(scatterSVG);
+  if(patientsView) patientsView.render();
+  savePopulation();
 }
 
 // CSV Export/Import
@@ -752,7 +841,48 @@ document.getElementById('openChatBtn').addEventListener('click', ()=>{
   openChatTab(currentProfileCharacter);
 });
 
-// initial render with default population
-generatePopulation(parseInt(document.getElementById('popSize').value));
+document.getElementById('regenerateBtn').addEventListener('click', regenerateFromPopulationInput);
+
+// Views ---------------------------------------------------------------------
+// Two views on one page, switched by the URL hash: the waiting room (default)
+// and the generator.
+const patientsSection = document.getElementById('view-pacientes');
+const VIEW_TITLES = { pacientes: 'Simulador clínico: pacientes', gerador: 'Simulador clínico: gerador' };
+function showView(){
+  const name = location.hash === '#gerador' ? 'gerador' : 'pacientes';
+  patientsSection.hidden = name !== 'pacientes';
+  generatorView.hidden = name !== 'gerador';
+  document.querySelectorAll('[data-view-link]').forEach(link => {
+    if(link.dataset.viewLink === name) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  document.title = VIEW_TITLES[name];
+  if(name === 'gerador') renderScatter2D(scatterSVG);
+  else patientsView.render();
+}
+window.addEventListener('hashchange', showView);
+window.addEventListener('resize', () => { if(!generatorView.hidden) renderScatter2D(scatterSVG); });
+
+patientsView = initPatientsView({
+  getCharacters: () => state.characters,
+  ageRanges,
+  attend: attendPatient,
+  restart: ch => {
+    if(!confirm(`Recomeçar o caso de ${ch.name}? A próxima vez que você atender será uma primeira sessão. As conversas anteriores continuam salvas no navegador.`)) return false;
+    try { localStorage.removeItem(caseKey(ch.id)); } catch(e){ /* nothing to remove */ }
+    return true;
+  }
+});
+
+// Initial population: the saved one if there is one, otherwise a fresh one.
+const savedPopulation = loadPopulation();
+if(savedPopulation){
+  state.characters = savedPopulation.characters;
+  state.generated = savedPopulation.generated;
+  document.getElementById('popSize').value = state.characters.length;
+} else {
+  generatePopulation(parseInt(document.getElementById('popSize').value));
+}
+showView();
 
 if(window.lucide) window.lucide.createIcons();

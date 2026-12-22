@@ -58,7 +58,7 @@ export const REVIEW_RESPONSE_SCHEMA = {
   required: ['coerenciaFormulacao', 'resumoClinoco']
 };
 
-export function buildReviewPrompt(patient, history, diagramData){
+export function buildReviewPrompt(patient, history, diagramData, symptomTrajectory = ''){
   const patientDiagnosis = inferPatientDiagnosis(patient);
 
   return `Você é um supervisor clínico experiente supervisionando um estagiário em psicoterapia cognitivo-comportamental. Acaba de revisar uma sessão de psicologia onde o estudante (psicólogo) interagiu com um paciente real (simulado).
@@ -66,13 +66,19 @@ export function buildReviewPrompt(patient, history, diagramData){
 O PACIENTE (como foi gerado):
 - Nome: ${patient.name}
 - Dados demográficos: ${patient.age} anos, ${patient.education}, ${patient.socioeconomic}
-- Personalidade (Big Five, escala 0-10): Neurotismo ${(patient.personality?.N || 5).toFixed(1)}, Extroversão ${(patient.personality?.E || 5).toFixed(1)}, Abertura ${(patient.personality?.O || 5).toFixed(1)}, Agradabilidade ${(patient.personality?.A || 5).toFixed(1)}, Consciência ${(patient.personality?.C || 5).toFixed(1)}
+- Personalidade (Big Five, escala 0-10): Neuroticismo ${domain(patient, 'N').toFixed(1)}, Extroversão ${domain(patient, 'E').toFixed(1)}, Abertura ${domain(patient, 'O').toFixed(1)}, Amabilidade ${domain(patient, 'A').toFixed(1)}, Conscienciosidade ${domain(patient, 'C').toFixed(1)}
+- Funcionalidade (escala 0-10): ${patient.functionalSummary || '(não informada)'}
+- Histórico familiar: ${patient.hereditaryPsychopathologyTendencies || '-'}${patient.life ? `\n- Como o paciente explica o próprio problema (teoria leiga): ${patient.life.teoriaLeiga}\n- O que o paciente não percebe sobre si (ponto cego, gabarito): ${patient.life.pontoCego}` : ''}${patient.life && patient.life.conceituacao ? `\n- Conceituação cognitiva do paciente (gabarito do Diagrama de Conceituação; o paciente não a conhece): crença central "${patient.life.conceituacao.crencaCentral}"; origem: ${patient.life.conceituacao.origem} Regras: ${(patient.life.conceituacao.regras || []).join('; ')}. Estratégias: ${(patient.life.conceituacao.estrategias || []).join('; ')}. Pensamentos automáticos típicos: ${(patient.life.conceituacao.pensamentosAutomaticos || []).join('; ')}. Onde aparece hoje: ${(patient.life.conceituacao.comoApareceHoje || []).join('; ')}. Compare com o diagrama do estudante sem exigir as mesmas palavras, e note que uma sessão raramente basta para chegar à crença central; valorize hipóteses bem fundamentadas no que o paciente trouxe.` : ''}${patient.sessionNumber > 1 ? `\n- Esta é a sessão ${patient.sessionNumber} do acompanhamento.` : ''}
 - Histórico: ${patient.stories && patient.stories.length ? patient.stories.map(s => `${s.title || 'Sin título'} (${s.category})`).join('; ') : 'Sem histórias registradas'}
 
 DIAGNOSIS PRESUMÍVEL DO PACIENTE (baseado em perfil):
 ${patientDiagnosis}
 
-A FORMULAÇÃO DO ESTUDANTE (DCC preenchido):
+${symptomTrajectory ? `ESTADO INTERNO SIMULADO DO PACIENTE (rede de sintomas oculta, o estudante não via isso):
+${symptomTrajectory}
+Use esta evolução como evidência objetiva do efeito das intervenções: relacione quedas ou aumentos com trechos da conversa. Lembre que uma primeira sessão raramente produz grandes mudanças e que sintomas muito ativos em conjunto resistem mais.
+
+` : ''}A FORMULAÇÃO DO ESTUDANTE (DCC preenchido):
 Dados da infância: ${diagramData.infancia || '(não preenchido)'}
 Crenças centrais: ${diagramData.crencas || '(não preenchido)'}
 Pressupostos e regras: ${diagramData.pressupostos || '(não preenchido)'}
@@ -120,12 +126,22 @@ SUA TAREFA (como supervisor clínico):
 Responda em português clínico, como se estivesse em uma supervisão. Seja preciso, referenciando trechos da conversa. Equilibre feedback de crescimento com reconhecimento de acertos.`;
 }
 
+// Domain averages arrive as `personalityDomains` (N, E, O, A, C). Older sessions
+// only carried facet scores, so fall back to averaging the facets of a domain.
+function domain(patient, key){
+  const d = patient.personalityDomains;
+  if(d && typeof d[key] === 'number') return d[key];
+  const facets = patient.personality ? Object.entries(patient.personality).filter(([k]) => k.startsWith(key) && /\d$/.test(k)) : [];
+  if(facets.length) return facets.reduce((sum, [, v]) => sum + v, 0) / facets.length;
+  return 5;
+}
+
 function inferPatientDiagnosis(patient){
-  const n = (patient.personality?.N || 5) / 10;
-  const e = (patient.personality?.E || 5) / 10;
-  const o = (patient.personality?.O || 5) / 10;
-  const a = (patient.personality?.A || 5) / 10;
-  const c = (patient.personality?.C || 5) / 10;
+  const n = domain(patient, 'N') / 10;
+  const e = domain(patient, 'E') / 10;
+  const o = domain(patient, 'O') / 10;
+  const a = domain(patient, 'A') / 10;
+  const c = domain(patient, 'C') / 10;
 
   const insights = [];
   if(n > 0.6) insights.push('traços de ansiedade, melancolia e vulnerabilidade elevados');

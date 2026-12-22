@@ -3,10 +3,14 @@
 
 import { generateContent, responseText, getGeminiApiKey } from './gemini.js';
 import { DEFAULT_SESSION_MINUTES } from './settings.js';
-import { buildPatientSystemPrompt, resolvePhase, resolveSessionPressure, RAPPORT_INITIAL, RAPPORT_MAX, RAPPORT_MIN, normalizeRapportDelta, applyRapportDelta, PATIENT_RESPONSE_SCHEMA } from './prompts/chatPrompt.js';
+import { RAPPORT_INITIAL, RAPPORT_MAX, RAPPORT_MIN } from './prompts/chatPrompt.js';
+import { createSymptomModel, currentSymptomState as symptomStateOf, currentRapport as rapportOf, classifyIntervention as classifyWith, applyClassification, generatePatientTurn, modelEntry, CONTEXT_TURNS } from './sessionEngine.js';
 import { buildGuardrailPrompt, GUARDRAIL_RESPONSE_SCHEMA, GUARDRAIL_NOTICES, OVERRIDABLE_CATEGORIES } from './prompts/guardrailPrompt.js';
 import { DIAGRAM_FIELDS, buildDiagramForm } from './diagram.js';
 import { buildReviewPrompt, REVIEW_RESPONSE_SCHEMA } from './prompts/reviewPrompt.js';
+import { describeTrajectoryForReview, symptomLabel, SYMPTOM_KEYS } from './symptomNetwork.js';
+import { describeInnerForReview } from './prompts/innerPrompt.js';
+import { initFollowUp, describeIntervalForReview, intervalHtml, describeMeasuresForReview } from './chatFollowUp.js';
 
 const params = new URLSearchParams(window.location.search);
 const sessionId = params.get('session') || '';
@@ -132,6 +136,12 @@ function renderTimerChrome(){
     if(window.lucide) window.lucide.createIcons();
   }
 
+  if(followUp && (state === 'closed' || state === 'grace')){
+    timerButtonContainer.insertAdjacentHTML('beforeend', followUp.nextSessionButtonHtml());
+    const nextBtn = timerButtonContainer.querySelector('#nextSessionBtn');
+    if(nextBtn) nextBtn.addEventListener('click', () => followUp.open());
+  }
+
   timerVisibilityBtn.innerHTML = `<i data-lucide="${hidden ? 'eye-off' : 'eye'}" aria-hidden="true"></i>`;
   timerVisibilityBtn.title = hidden ? 'Mostrar o tempo' : 'Ocultar o tempo';
   timerVisibilityBtn.setAttribute('aria-label', timerVisibilityBtn.title);
@@ -200,7 +210,7 @@ function hasGeneratedReport(){
 }
 
 async function submitSessionForReview(){
-  if(!timerState() === 'grace' && timerState() !== 'closed') return;
+  if(timerState() !== 'grace' && timerState() !== 'closed') return;
 
   // Show loading state
   timerButtonContainer.innerHTML = '<button class="icon-button" type="button" disabled><i data-lucide="loader-2" class="spinner" aria-hidden="true"></i></button>';
@@ -209,18 +219,30 @@ async function submitSessionForReview(){
   try {
     // Gather data for review
     const diagramData = loadJSON(DIAGRAM_KEY) || {};
-    const reviewPromptText = buildReviewPrompt(patient, history, diagramData);
+    const trajectory = sessionTrajectory();
+    const supervisionContext = [
+      trajectory ? trajectory.text : '',
+      describeIntervalForReview(patient.lastInterval),
+      followUp ? describeMeasuresForReview(followUp.measures, followUp.measuresApplied()) : '',
+      innerThoughtsForReview()
+    ].filter(Boolean).join('\n\n');
+    const reviewPromptText = buildReviewPrompt(patient, history, diagramData, supervisionContext);
 
     // Call Gemini for review generation
     const data = await generateContent({
       contents: [{ parts: [{ text: reviewPromptText }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: REVIEW_RESPONSE_SCHEMA, max_output_tokens: 2000 }
+      generationConfig: { responseMimeType: 'application/json', responseSchema: REVIEW_RESPONSE_SCHEMA }
     });
 
     const reportJson = responseText(data);
     if(!reportJson) throw new Error('Análise sem resposta.');
 
     const report = JSON.parse(reportJson);
+    if(trajectory) report.trajetoria = trajectory.rows;
+    if(patient.lastInterval) report.intervalo = patient.lastInterval;
+    const thoughts = innerThoughts();
+    if(thoughts.length) report.pensamentos = thoughts;
+    if(followUp && followUp.measures && followUp.measuresApplied()) report.escalas = followUp.measures;
 
     // Store report in sessionStorage
     try { sessionStorage.setItem(REVIEW_REPORT_KEY, JSON.stringify(report)); } catch(e){ /* storage full */ }
@@ -234,6 +256,34 @@ async function submitSessionForReview(){
     reviewContent.innerHTML = `<p class="error">Erro ao gerar análise: ${(err && err.message) || 'Tente novamente.'}</p>`;
     renderTimerChrome();
   }
+}
+
+// Where the symptom network started and ended, for the supervision report.
+function sessionTrajectory(){
+  if(!symptomModel) return null;
+  const initial = symptomModel.state.activations;
+  const final = (currentSymptomState() || symptomModel.state).activations;
+  const turns = history.filter(m => m.role === 'user').map(m => ({ intervention: m.intervention }));
+  const rows = SYMPTOM_KEYS
+    .map(key => ({ label: symptomLabel(key), start: initial[key], end: final[key] }))
+    .filter(r => r.start >= 0.3 || r.end >= 0.3)
+    .sort((a, b) => b.start - a.start);
+  return { rows, text: describeTrajectoryForReview(initial, final, turns) };
+}
+
+function formatTrajectoryHtml(rows){
+  if(!Array.isArray(rows) || !rows.length) return '';
+  const pct = v => `${Math.round(v * 100)}%`;
+  const items = rows.map(r => {
+    const diff = Math.round((r.end - r.start) * 100);
+    const sign = diff > 0 ? `+${diff}` : `${diff}`;
+    return `<li><strong>${r.label}</strong>: ${pct(r.start)} → ${pct(r.end)} (${sign})</li>`;
+  }).join('');
+  return `<div class="report-section">
+      <h3>Evolução dos sintomas na sessão (gabarito)</h3>
+      <p class="small">Estado interno simulado do paciente, invisível durante a conversa.</p>
+      <ul>${items}</ul>
+    </div>`;
 }
 
 function showReviewModal(){
@@ -295,12 +345,53 @@ function formatReportHtml(report){
       ${report.gabarito?.padroesCenttrais?.length ? `<p><strong>Padrões centrais:</strong> ${report.gabarito.padroesCenttrais.join(', ')}</p>` : ''}
     </div>
 
+    ${intervalHtml(report.intervalo)}
+    ${formatTrajectoryHtml(report.trajetoria)}
+    ${innerThoughtsHtml(report.pensamentos)}
+    ${report.escalas ? `<div class="report-section"><h3>Escalas aplicadas</h3><p>PHQ-9: <strong>${report.escalas.phq9.total}</strong> (${report.escalas.phq9.faixa}). GAD-7: <strong>${report.escalas.gad7.total}</strong> (${report.escalas.gad7.faixa}).</p></div>` : ''}
+
     <div class="report-section">
       <h3>Resumo Clínico</h3>
       <p>${report.resumoClinoco || ''}</p>
     </div>
   `;
   return html;
+}
+
+// The hidden plan behind each reply (camada D), for the supervision report.
+function innerThoughts(){
+  const out = [];
+  for(let i = 1; i < history.length; i++){
+    const m = history[i];
+    if(m.role === 'model' && m.inner && history[i - 1].role === 'user') out.push({ fala: history[i - 1].text, inner: m.inner });
+  }
+  return out;
+}
+
+function innerThoughtsForReview(){
+  const text = describeInnerForReview(history);
+  return text ? `O QUE O PACIENTE PENSOU ANTES DE CADA RESPOSTA (oculto, o estudante não via):\n${text}\nUse isto para mostrar ao estudante onde o paciente entendeu outra coisa, o que guardou e como as falas do estudante mudaram o que ele sentia e queria.` : '';
+}
+
+function escapeText(value){
+  return String(value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function innerThoughtsHtml(list){
+  if(!Array.isArray(list) || !list.length) return '';
+  const items = list.map(t => `<li>
+      <p class="thought-question">Você: “${escapeText(t.fala)}”</p>
+      <p><strong>Entendeu:</strong> ${escapeText(t.inner.entendeu)}${t.inner.entendeuOutraCoisa ? ' <em>(entendeu outra coisa)</em>' : ''}</p>
+      <p><strong>Sentia:</strong> ${escapeText(t.inner.sente)} · <strong>Queria:</strong> ${escapeText(t.inner.quer)}</p>
+      ${t.inner.vaiGuardar ? `<p><strong>Guardou:</strong> ${escapeText(t.inner.vaiGuardar)}</p>` : ''}
+    </li>`).join('');
+  return `<div class="report-section">
+    <details class="thoughts">
+      <summary><h3>O que o paciente pensou antes de cada resposta</h3></summary>
+      <p class="thoughts-note">Gabarito: o paciente decidia isto em segredo antes de falar.</p>
+      <ol class="thoughts-list">${items}</ol>
+    </details>
+  </div>`;
 }
 
 function downloadReport(){
@@ -354,6 +445,16 @@ function formatReportText(report){
     report.gabarito?.estrategiasReais?.length ? `Estratégias reais: ${report.gabarito.estrategiasReais.join(', ')}` : '',
     report.gabarito?.padroesCenttrais?.length ? `Padrões centrais: ${report.gabarito.padroesCenttrais.join(', ')}` : '',
     '',
+    ...(Array.isArray(report.trajetoria) && report.trajetoria.length ? [
+      'EVOLUÇÃO DOS SINTOMAS NA SESSÃO (GABARITO)',
+      ...report.trajetoria.map(r => `${r.label}: ${Math.round(r.start * 100)}% -> ${Math.round(r.end * 100)}%`),
+      ''
+    ] : []),
+    ...(Array.isArray(report.pensamentos) && report.pensamentos.length ? [
+      'O QUE O PACIENTE PENSOU ANTES DE CADA RESPOSTA (GABARITO)',
+      ...report.pensamentos.map(t => `Você: ${t.fala}\n  Entendeu: ${t.inner.entendeu}\n  Sentia: ${t.inner.sente}\n  Queria: ${t.inner.quer}\n  Guardou: ${t.inner.vaiGuardar || 'nada'}`),
+      ''
+    ] : []),
     'RESUMO CLÍNICO',
     report.resumoClinoco || ''
   ];
@@ -390,7 +491,8 @@ function initTimer(){
 // Side panel navigation (menu + views) -----
 const SIDE_VIEWS = {
   anamnese: { title: 'Anamnese' },
-  diagram: { title: 'Diagrama de Conceituação Cognitiva' }
+  diagram: { title: 'Diagrama de Conceituação Cognitiva' },
+  escalas: { title: 'Escalas' }
 };
 
 const DIAGRAM_KEY = `chatDiagram:${sessionId}`;
@@ -451,6 +553,11 @@ function startSession(){
   chatWorkspace.hidden = false;
   renderAnamnese();
   initDiagram();
+  followUp = initFollowUp({
+    patient, sessionId, symptomModel,
+    getHistory: () => history,
+    isSessionOver: () => timerState() === 'closed' || timerState() === 'grace'
+  });
   showSideView(null); // Start in the main menu
   // The timer must be restored before the first render: the empty-state message
   // depends on whether the session is idle, running or already over.
@@ -494,13 +601,17 @@ let history = loadJSON(HISTORY_KEY) || [];
 let pending = false;
 let checking = false;
 
+// Hidden symptom network. Sessions opened before facet scores were handed over
+// have no `personality`, so they simply run without it.
+const symptomModel = createSymptomModel(patient);
+let followUp = null; // set in startSession
+
+function currentSymptomState(){
+  return symptomStateOf(history, symptomModel);
+}
+
 function currentRapport(){
-  for(let i = history.length - 1; i >= 0; i--){
-    if(history[i].role === 'model' && typeof history[i].rapport === 'number'){
-      return history[i].rapport;
-    }
-  }
-  return patient.rapport ?? RAPPORT_INITIAL;
+  return rapportOf(history, patient);
 }
 
 function renderMessages(){
@@ -579,7 +690,7 @@ function showChatError(message){
 
 // How many turns of context the guardrail judge sees, so tone and
 // appropriateness are judged against what the patient just said.
-const GUARDRAIL_CONTEXT_TURNS = 6;
+const GUARDRAIL_CONTEXT_TURNS = CONTEXT_TURNS;
 
 function setChecking(value){
   checking = value;
@@ -633,6 +744,10 @@ async function checkGuardrails(text){
   return verdict;
 }
 
+function classifyIntervention(text){
+  return classifyWith(generateContent, text, history);
+}
+
 async function sendMessage(text, { skipGuardrail = false } = {}){
   const state = timerState();
   if(state !== 'running' && state !== 'grace'){
@@ -647,6 +762,8 @@ async function sendMessage(text, { skipGuardrail = false } = {}){
   hideGuardrailNotice();
 
   // Fail closed: a failed check blocks the message rather than letting it through.
+  // The classifier runs alongside the guardrail so it adds no waiting time.
+  const classificationPromise = classifyIntervention(text);
   if(!skipGuardrail){
     setChecking(true);
     let verdict;
@@ -671,43 +788,33 @@ async function sendMessage(text, { skipGuardrail = false } = {}){
     persistTimer();
     renderTimerChrome();
   }
-  history.push({ role: 'user', text });
-  saveJSON(HISTORY_KEY, history);
   setPending(true);
+  const classification = await classificationPromise;
+  const turn = applyClassification({ patient, history, symptomModel, classification });
+  history.push({ role: 'user', text, intervention: classification.intervention, targets: classification.targets });
+  saveJSON(HISTORY_KEY, history);
   try {
-    // The phase is derived from the turn count, so a reloaded session resumes
-    // wherever the conversation actually was.
-    const exchange = history.filter(message => message.role === 'user').length;
-    const rapportBefore = currentRapport();
-
-    // Calculate max_tokens based on insight_level and current Neuroticism (mood).
-    const insight_level = patient.insight_level || 0.5;
-    const neuroticism = patient.personality && patient.personality.N ? patient.personality.N / 10 : 0.5; // 0–1 scale
-    const baseMood = Math.max(0.3, Math.min(1.0, neuroticism)); // clamp to 0.3–1.0
-    const maxTokens = Math.round(200 + (insight_level * 500) + (baseMood * 200));
-
-    const data = await generateContent({
-      systemInstruction: { parts: [{ text: buildPatientSystemPrompt(patient, resolvePhase(exchange), resolveSessionPressure(remainingRatio, isFinalMessage), rapportBefore, insight_level) }] },
-      contents: history.map(message => ({ role: message.role, parts: [{ text: message.text }] })),
-      generationConfig: { responseMimeType: 'application/json', responseSchema: PATIENT_RESPONSE_SCHEMA, max_output_tokens: maxTokens }
+    const { reply, inner } = await generatePatientTurn(generateContent, {
+      patient, history, rapport: turn.rapportAfter, symptoms: turn.symptomsAfter,
+      timing: { remainingRatio, isFinalMessage }
     });
-    const responseJson = responseText(data);
-    if(!responseJson) throw new Error('O paciente não respondeu. Tente enviar novamente.');
-    let parsed;
-    try {
-      parsed = JSON.parse(responseJson);
-    } catch(e){
-      throw new Error('Resposta do paciente não é um JSON válido.');
-    }
-    const reply = parsed.reply || '';
-    if(!reply) throw new Error('O paciente não respondeu. Tente enviar novamente.');
-    const rawDelta = parsed.rapportDelta;
-    const delta = normalizeRapportDelta(rawDelta);
-    const rapportAfter = applyRapportDelta(rapportBefore, delta);
-    history.push({ role: 'model', text: reply, rapport: rapportAfter, rapportDelta: delta });
+    history.push(modelEntry(reply, turn, inner));
     saveJSON(HISTORY_KEY, history);
   } catch(err){
-    showChatError((err && err.message) || 'Erro ao falar com o paciente.');
+    // Take the unanswered message back out, so the conversation never has a
+    // question without a reply, and hand it back for a one-click resend.
+    if(history.length && history[history.length - 1].role === 'user' && history[history.length - 1].text === text){
+      history.pop();
+      saveJSON(HISTORY_KEY, history);
+    }
+    if(isFinalMessage){
+      finalMessageUsed = false;
+      persistTimer();
+      renderTimerChrome();
+    }
+    if(!chatInput.value.trim()) chatInput.value = text;
+    renderMessages();
+    showChatError(`${(err && err.message) || 'Erro ao falar com o paciente.'} Sua mensagem voltou para a caixa de texto: envie de novo.`);
   }
   setPending(false);
 }
